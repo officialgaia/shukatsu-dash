@@ -78,8 +78,10 @@ function toolDefs(plan) {
   const senmonSubjects = (plan?.subjects?.senmon?.targets || []).map((x) => x.subject);
   if (!senmonSubjects.length) senmonSubjects.push('憲法', '行政法', '政治学', '行政学', '民法');
   const checkIds = (plan?.dailyChecks || [{ id: 'suuteki' }, { id: 'tac' }]).map((c) => c.id);
+  // strict にできるツールは20個まで（API の上限）。読むだけ・ID を1つ渡すだけのものは strict にしない
+  const LOOSE = new Set(['get_status', 'list_companies', 'get_study_history', 'list_themes', 'list_events', 'list_decisions', 'delete_theme', 'delete_event', 'delete_task']);
   const t = (name, description, properties) => ({
-    name, description, strict: true,
+    name, description, ...(LOOSE.has(name) ? {} : { strict: true }),
     input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
   });
   return [
