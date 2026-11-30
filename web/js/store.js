@@ -10,6 +10,8 @@
 //   prefs:      { dailyChecks: { hidden: ['tac', ...], u } }  … 端末をまたいで共有する設定
 //   profile:    { policy: { public: [...], private: [...], insurance: [...], u } }  … 個人的な方針（公開ファイルには置かない）
 //   routine:    { '<日曜の日付>:<番号>': { v, u } }  … 日曜ルーティンのチェック
+//   periods:    { '<id>': { id, name, from, to, days: [{ busy, free }] × 7（0=日…6=土）, u, del? } }  … 期間ごとの型
+//   dayplans:   { 'YYYY-MM-DD': { choice: 'busy'|'free'|null, hours: 文字列|null, todo: 文字列|null, u } }  … 1日ごとの選択と上書き
 // version … 端末に保存しているデータの形のバージョン（古い形は load() で変換する）
 //   daily の skip: ['tac'] … その日だけ一覧から消した毎日のチェック
 //   settings:   端末だけの設定（同期しない）
@@ -18,7 +20,7 @@
 import { uid } from './util.js';
 
 const KEY = 'shukatsu-dash:v1';
-export const SYNC_COLLS = ['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine'];
+export const SYNC_COLLS = ['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans'];
 export const DATA_VERSION = 2;
 const listeners = new Set();
 
@@ -187,6 +189,36 @@ export function toggleRoutine(sunday, i) {
   put('routine', `${sunday}:${i}`, { v: !isRoutineChecked(sunday, i) });
 }
 
+// ---- 期間ごとの型 ----
+export function listPeriods() {
+  return Object.values(state.periods || {}).filter((p) => !p.del && p.from && p.to && Array.isArray(p.days)).sort((a, b) => a.from.localeCompare(b.from));
+}
+export function getPeriod(id) {
+  const p = state.periods?.[id];
+  return p && !p.del ? p : null;
+}
+/** その日に当てはまる期間（重なっていれば、あとから始まる方） */
+export function periodFor(day) {
+  return listPeriods().filter((p) => p.from <= day && day <= p.to).sort((a, b) => b.from.localeCompare(a.from))[0] || null;
+}
+export function upsertPeriod(p) {
+  const id = p.id || `p-${uid()}`;
+  put('periods', id, { ...state.periods[id], ...p, id });
+  return id;
+}
+export function deletePeriod(id) {
+  if (!state.periods?.[id]) return;
+  put('periods', id, { id, del: true });
+}
+
+// ---- 1日ごとの選択と上書き ----
+export function getDayPlan(day) {
+  return state.dayplans?.[day] || {};
+}
+export function setDayPlan(day, patch) {
+  put('dayplans', day, { ...getDayPlan(day), ...patch });
+}
+
 // ---- 端末だけの設定 ----
 export function getSetting(k, dflt) {
   return k in state.settings ? state.settings[k] : dflt;
@@ -282,8 +314,8 @@ export function resetAll() {
   const now = Date.now();
   const next = { ...empty(), settings: state.settings, seeded: true };
   for (const c of SYNC_COLLS) {
-    // 方針（profile）は本人の設定なので、端末のリセットでは消さない
-    if (c === 'profile') { next.profile = state.profile; continue; }
+    // 方針（profile）と期間の型（periods）は本人の設定なので、端末のリセットでは消さない
+    if (c === 'profile' || c === 'periods') { next[c] = state[c]; continue; }
     for (const k of Object.keys(state[c])) {
       next[c][k] = c === 'companies' || c === 'events' ? { id: k, del: true, u: now } : c === 'prefs' ? { u: now } : c === 'hours' ? { h: 0, tags: [], u: now } : { u: now };
       next.pending[`${c}\t${k}`] = true;

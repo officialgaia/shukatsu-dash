@@ -11,7 +11,9 @@
 // seed.json の形：
 // {
 //   "policy":    { "public": ["..."], "private": ["..."], "insurance": ["..."] },
-//   "companies": [ { "id": "seed-1", "name": "...", "stage": "未エントリー", "memo": "..." } ]
+//   "companies": [ { "id": "seed-1", "name": "...", "stage": "未エントリー", "memo": "..." } ],
+//   "periods":   [ { "id": "p-...", "name": "冬休み", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD",
+//                    "days": [ { "busy": "予定ありの時間", "free": "予定なしの時間" } × 7（日〜土） ] } ]
 // }
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -40,6 +42,13 @@ if (data.policy) {
   const id = String(c.id || `seed-${i + 1}`);
   const stage = STAGES.includes(c.stage) ? c.stage : STAGES[0];
   rows.push(['companies', id, { id, name, stage, memo: String(c.memo || '') }]);
+});
+
+(data.periods || []).forEach((p) => {
+  const id = String(p.id || '').trim();
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(p.from) || !/^\d{4}-\d{2}-\d{2}$/.test(p.to) || !Array.isArray(p.days) || p.days.length !== 7) return;
+  const days = p.days.map((x) => ({ busy: String(x.busy || ''), free: String(x.free || '') }));
+  rows.push(['periods', id, { id, name: String(p.name || ''), from: p.from, to: p.to, days }]);
 });
 
 const counts = rows.reduce((m, [c]) => ((m[c] = (m[c] || 0) + 1), m), {});

@@ -1,6 +1,7 @@
 import * as S from './store.js';
 import * as Sync from './sync.js';
 import { aiView, bindAi, enterAi, setAiRerender } from './ai.js';
+import { dayPlanBlock, bindDayPlan, periodsView, bindPeriods } from './dayplan.js';
 import { notifySection, installSection, bindNotify, resetNotify, setNotifyRerender, refreshSubscription, device } from './notify.js';
 import {
   today, addDays, daysBetween, mondayOf, weekDays, md, mdDow, dow, isSunday, esc, fmtH,
@@ -51,7 +52,7 @@ async function boot() {
 function route() {
   const id = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'home';
   if (id === 'review') return 'ai'; // 以前の振り返り画面は AI タブに統合
-  return [...TABS.map((t) => t.id), 'settings', 'policy'].includes(id) ? id : 'home';
+  return [...TABS.map((t) => t.id), 'settings', 'policy', 'periods'].includes(id) ? id : 'home';
 }
 
 /** '#/ai/review' の 'review' の部分 */
@@ -78,7 +79,8 @@ function render() {
     enterAi(sub);
   }
   if (entering && r === 'settings') resetNotify();
-  const views = { home, record, weeks, companies, policy, settings, ai: aiView };
+  const views = { home, record, weeks, companies, policy, settings, ai: aiView, periods: () => periodsView(plan) };
+  bind.periods = bindPeriods;
   bind.ai = bindAi;
   app.innerHTML = views[r]();
   bind[r]?.(entering);
@@ -218,6 +220,7 @@ function home() {
 
     <section class="sec">
       <h2>今日<button class="h-link" id="addEv">追加</button></h2>
+      ${dayPlanBlock(plan, day)}
       <ul class="checks">
         ${S.visibleChecks(plan.dailyChecks, day).map((c) => `
           <li class="ev-row"><button class="chk ${daily[c.id] ? 'on' : ''}" data-daily="${c.id}" aria-pressed="${!!daily[c.id]}">
@@ -243,6 +246,7 @@ function home() {
     <section class="sec">
       <h2>勉強時間<a class="h-link" href="#/record">記録する</a></h2>
       ${hoursBar(total, t)}
+      ${plan.dayPlan?.weeklyQuota ? `<p class="muted small quota">${esc(plan.dayPlan.weeklyQuota)}</p>` : ''}
     </section>
 
     ${lastReviewCard()}
@@ -329,6 +333,7 @@ function lastReviewCard() {
 const bind = {};
 bind.home = () => {
   bindEvents();
+  bindDayPlan(plan, today());
   app.querySelectorAll('[data-daily]').forEach((b) => b.addEventListener('click', () => S.toggleDaily(today(), b.dataset.daily)));
   bindWeekChecks();
 };
@@ -591,6 +596,7 @@ function settings() {
         <input type="checkbox" data-showcheck="${c.id}" ${S.hiddenChecks().includes(c.id) ? '' : 'checked'}></label>`).join('')}
     </section>
     <section class="card"><h2>計画</h2>
+      <a class="notice link-row" href="#/periods">期間と1日の型を直す <span>›</span></a>
       <a class="notice link-row" href="#/policy">方針・科目・1日の型を見る <span>›</span></a>
     </section>
     <section class="card"><h2>バックアップ</h2>

@@ -354,3 +354,27 @@ form + p, .btn + p, .btn-row + p, .btn.wide + p { margin-top: 12px; }
 .hist li.hist-row + li.hist-row { border-top: 1px dashed var(--rule); }
 .hist + .restore { margin-top: 8px; }
 .rule { margin-top: 8px; }
+
+/* ---- 1日の型（③） ---- */
+.dayplan { margin: 6px 0 10px; }
+.dp-meta { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.dp-meta .h-link { margin-left: auto; color: var(--shu); font-size: 13px; }
+.dp-hint, .dp-tag { font-size: 12px; color: var(--shu); }
+.dp-opts.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dp-opt { display: block; width: 100%; text-align: left; padding: 10px 12px; background: var(--white); border: 1px solid var(--rule); border-radius: 3px; }
+.dp-opt.on { border-color: var(--pencil); border-width: 1.5px; }
+.dp-opt.static { cursor: default; }
+.dp-head { display: flex; align-items: baseline; gap: 8px; }
+.dp-kind { font-size: 12px; color: var(--shu); }
+.dp-head b { font-size: 18px; }
+.dp-text { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.6; }
+.dp-opts.two .dp-text { font-size: 12px; }
+.dp-commute { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.quota { margin-top: 8px; }
+.ptable { width: 100%; border-collapse: collapse; margin: 4px 0 6px; }
+.ptable th { font-size: 12px; color: var(--muted); font-weight: 400; text-align: left; padding: 2px 4px; }
+.ptable td { padding: 3px 4px; }
+.ptable input { width: 100%; padding: 7px 8px; font-size: 16px; background: var(--white); border: 1px solid var(--print); border-radius: 3px; color: var(--pencil); }
+/* 日付・時刻の欄が2列の中でははみ出さないように */
+.row2 > label { min-width: 0; }
+dialog input[type=date], dialog input[type=time] { min-width: 0; max-width: 100%; }

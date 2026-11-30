@@ -45,6 +45,7 @@ const SYSTEM_PROMPT = `あなたは「就活ボード」というアプリの中
 - 毎日のチェック「数的処理」「TACの講義」（set_daily_check）。一覧から消す・戻す（set_daily_check_visibility：その日だけ／ずっと）。「今日の数的処理を消して」はその日だけ、「数的処理はもう出さないで」はずっと。どちらか分からなければ聞く
 - 週ごとのやることのチェック（set_week_item）
 - 民間の会社の追加・変更（add_company / update_company / list_companies）
+- その日の型（予定あり／予定なしの選択、目安の時間とやることの上書き）（set_day_plan）。「今日は面接があるので1時間、数的処理だけ」のような依頼は上書きで反映する
 - 予定・やること（面接・説明会・ES締切・勉強・私用など何でも）の追加・変更・完了・削除・確認（add_event / update_event / delete_event / list_events）。アプリでは、その日になると「今日」の一覧にチェック欄つきで並ぶ
 - 状況の確認（get_status / get_study_history）
 - 週の振り返りの保存（save_weekly_review）
@@ -115,6 +116,13 @@ function toolDefs(plan) {
     }),
     t('get_study_history', '直近の週ごとの勉強時間の合計と目標を返す。', {
       weeks: { type: 'integer', description: '何週分（1〜12）' },
+    }),
+    t('set_day_plan', 'その日の型を決める・上書きする。choice は予定あり(busy)／予定なし(free)の選択。hours と todo はその日だけの上書き。reset=true で上書きを消して型に戻す。変えない項目は null。', {
+      date: { type: 'string', format: 'date' },
+      choice: nullable({ type: 'string', enum: ['busy', 'free'] }),
+      hours: nullable({ type: 'string', description: '目安の時間（例：1時間）' }),
+      todo: nullable({ type: 'string', description: 'その日にやること（例：数的処理だけ）' }),
+      reset: { type: 'boolean' },
     }),
     t('list_events', '予定の一覧を返す（from〜to、両端を含む）。', {
       from: { type: 'string', format: 'date' },
@@ -486,6 +494,24 @@ async function runTool(name, input, ctx) {
       }
       return { weeks };
     }
+    case 'set_day_plan': {
+      const date = String(input.date);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日付は YYYY-MM-DD で指定してください');
+      const cur = (await getRec(env, 'dayplans', date)) || {};
+      const next = { choice: cur.choice || null, hours: cur.hours || null, todo: cur.todo || null };
+      if (input.reset) { next.hours = null; next.todo = null; }
+      if (input.choice) next.choice = input.choice;
+      if (input.hours) next.hours = String(input.hours).slice(0, 30);
+      if (input.todo) next.todo = String(input.todo).slice(0, 300);
+      await putRec(env, 'dayplans', date, next);
+      const parts = [];
+      if (input.reset) parts.push('型に戻す');
+      if (input.choice) parts.push(input.choice === 'busy' ? '予定あり' : '予定なし');
+      if (input.hours) parts.push(`目安 ${next.hours}`);
+      if (input.todo) parts.push(`やること「${next.todo}」`);
+      act(`${date === day ? '今日' : md(date)}の型：${parts.join('・') || '変更なし'}`);
+      return { ok: true, day_plan: next };
+    }
     case 'list_events': {
       const { results } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'events'").all();
       const list = results.map((r) => JSON.parse(r.data))
@@ -565,6 +591,16 @@ async function buildContext(plan, env) {
   if (plan?.examDate) L.push(`都庁の試験日：${plan.examDate}（あと${daysBetween(day, plan.examDate)}日）`);
   L.push('', `## 今週 ${md(mon)}〜 ${st.theme || ''}`);
   for (const it of st.items) L.push(`- [${it.done ? 'x' : ' '}] ${it.side}：${it.text}（item_id: ${it.id}）`);
+  // 今日の型（期間・曜日・選択・上書き）
+  const { results: pRows } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'periods'").all();
+  const period = pRows.map((r) => JSON.parse(r.data)).filter((x) => !x.del && x.from <= day && day <= x.to && Array.isArray(x.days))
+    .sort((a, b) => b.from.localeCompare(a.from))[0];
+  const dp = (await getRec(env, 'dayplans', day)) || {};
+  if (period) {
+    const slot = period.days[dowOf(day)] || {};
+    L.push(`今日の型：${period.name}・${DOW[dowOf(day)]}曜　予定あり ${slot.busy || '—'}／予定なし ${slot.free || '—'}${dp.choice ? `（今日は${dp.choice === 'busy' ? '予定あり' : '予定なし'}を選択）` : '（未選択）'}`);
+  } else L.push('今日の型：期間が設定されていない');
+  if (dp.hours || dp.todo) L.push(`今日の上書き：目安 ${dp.hours || '—'}　やること ${dp.todo || '—'}`);
   const prefs = await getRec(env, 'prefs', 'dailyChecks');
   const todaySkip = (await getRec(env, 'daily', day))?.skip || [];
   const labelOf = (id) => (plan?.dailyChecks || []).find((c) => c.id === id)?.label || id;
