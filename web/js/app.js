@@ -3,10 +3,14 @@ import * as Sync from './sync.js';
 import { aiView, bindAi, enterAi, setAiRerender } from './ai.js';
 import { dayPlanBlock, bindDayPlan, periodsView, bindPeriods } from './dayplan.js';
 import { themesView, bindThemes, themesSummary, bindThemesSummary } from './themes.js';
+import {
+  weekBody, weekProgress, monthGoals, bindWeekly, nextDecisionCard, decisionsView, bindDecisions,
+  minkanEventsSection, bindMinkanEvents, nextCompanyEvent, companyEventsList, openMinkanEvent,
+} from './weekly.js';
 import { notifySection, installSection, bindNotify, resetNotify, setNotifyRerender, refreshSubscription, device } from './notify.js';
 import {
   today, addDays, daysBetween, mondayOf, weekDays, md, mdDow, dow, isSunday, esc, fmtH,
-  currentWeek, targetFor, activeDecisions, weekItemId,
+  currentWeek, targetFor, activeDecisions,
 } from './util.js';
 import { weeklyChart } from './chart.js';
 
@@ -53,7 +57,7 @@ async function boot() {
 function route() {
   const id = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'home';
   if (id === 'review') return 'ai'; // 以前の振り返り画面は AI タブに統合
-  return [...TABS.map((t) => t.id), 'settings', 'policy', 'periods', 'themes'].includes(id) ? id : 'home';
+  return [...TABS.map((t) => t.id), 'settings', 'policy', 'periods', 'themes', 'decisions'].includes(id) ? id : 'home';
 }
 
 /** '#/ai/review' の 'review' の部分 */
@@ -80,9 +84,10 @@ function render() {
     enterAi(sub);
   }
   if (entering && r === 'settings') resetNotify();
-  const views = { home, record, weeks, companies, policy, settings, ai: aiView, periods: () => periodsView(plan), themes: () => themesView(plan) };
+  const views = { home, record, weeks, companies, policy, settings, ai: aiView, periods: () => periodsView(plan), themes: () => themesView(plan), decisions: decisionsView };
   bind.themes = () => bindThemes(plan, render);
   bind.periods = bindPeriods;
+  bind.decisions = () => bindDecisions(app, $('#decDlg'));
   bind.ai = bindAi;
   app.innerHTML = views[r]();
   bind[r]?.(entering);
@@ -130,22 +135,6 @@ function weekLabel(w) {
   return `${md(w.start)}〜${md(addDays(w.start, 6))}`;
 }
 
-function sideList(w, side, title) {
-  const items = w[side] || [];
-  if (!items.length) return '';
-  return `<div class="group"><div class="group-h">${title}</div><ul class="checks">${items
-    .map((t, i) => {
-      const id = weekItemId(w.start, side, i);
-      const on = S.isWeekChecked(id);
-      return `<li><button class="chk ${on ? 'on' : ''}" data-week="${esc(id)}" aria-pressed="${on}"><span class="box" aria-hidden="true"></span><span>${esc(t)}</span></button></li>`;
-    })
-    .join('')}</ul></div>`;
-}
-
-function weekBody(w) {
-  return sideList(w, 'tocho', '都庁') + sideList(w, 'minkan', '民間') + sideList(w, 'other', 'その他');
-}
-
 /** 日曜ルーティン（その週の日曜の分）。自分でチェックする */
 function routineList(sunday) {
   return `<ul class="checks">${plan.sundayRoutine.map((t, i) => {
@@ -154,19 +143,7 @@ function routineList(sunday) {
   }).join('')}</ul>`;
 }
 
-function weekProgress(w) {
-  let done = 0, total = 0;
-  for (const side of ['tocho', 'minkan', 'other']) {
-    (w[side] || []).forEach((_, i) => {
-      total++;
-      if (S.isWeekChecked(weekItemId(w.start, side, i))) done++;
-    });
-  }
-  return { done, total };
-}
-
-function bindWeekChecks() {
-  app.querySelectorAll('[data-week]').forEach((b) => b.addEventListener('click', () => S.toggleWeek(b.dataset.week)));
+function bindRoutine() {
   app.querySelectorAll('[data-routine]').forEach((b) => b.addEventListener('click', () => {
     const [sunday, i] = b.dataset.routine.split(':');
     S.toggleRoutine(sunday, Number(i));
@@ -242,8 +219,10 @@ function home() {
     <section class="sec">
       <h2>今週<span class="h-sub">${w ? weekLabel(w) : ''}</span></h2>
       ${w ? `<p class="phase">${esc(w.month)}　${esc(w.phase)}</p>` : ''}
-      ${w ? weekBody(w) : '<p class="muted">予定がありません</p>'}
+      <div id="wkHome">${w ? weekBody(w) : '<p class="muted">予定がありません</p>'}</div>
     </section>
+
+    <div id="decHome">${nextDecisionCard()}</div>
 
     ${themesSummary(plan)}
 
@@ -340,7 +319,9 @@ bind.home = () => {
   bindThemesSummary();
   bindDayPlan(plan, today());
   app.querySelectorAll('[data-daily]').forEach((b) => b.addEventListener('click', () => S.toggleDaily(today(), b.dataset.daily)));
-  bindWeekChecks();
+  bindRoutine();
+  bindWeekly($('#wkHome'), $('#evDlg'), render);
+  bindDecisions($('#decHome'), $('#evDlg'));
 };
 
 // ---------- 記録 ----------
@@ -451,21 +432,23 @@ function weeks() {
   const all = [...plan.weeks.map((w) => ({ ...w, kind: 'week' })), ...(plan.afterExam ? [{ ...plan.afterExam, kind: 'after' }] : [])];
   let lastMonth = '';
   return `
-    <h1 class="page-h">週ごとにやること</h1>
+    <div class="page-h-row"><h1 class="page-h">週ごとにやること</h1><a class="h-link" href="#/decisions">決めること ›</a></div>
     ${all.map((w) => {
       const isCur = cw && cw.start === w.start;
       const past = !isCur && w.kind !== 'after' && addDays(w.start, 6) < day;
       const { done, total } = weekProgress(w);
-      const head = w.month !== lastMonth ? `<h3 class="month-h">${esc(w.month)}${w.kind === 'after' ? '' : `：${esc(w.phase)}`}</h3>` : '';
+      const head = w.month !== lastMonth ? `<h3 class="month-h">${esc(w.month)}${w.kind === 'after' ? '' : `：${esc(w.phase)}`}</h3>${monthGoals(w)}` : '';
       lastMonth = w.month;
       return `${head}<details class="wk ${isCur ? 'cur' : ''} ${past ? 'past' : ''}" ${past ? '' : 'open'} ${isCur ? 'id="cur-week"' : ''}>
         <summary><span>${weekLabel(w)}${w.note ? `（${esc(w.note)}）` : ''}${isCur ? '<em>今週</em>' : ''}</span><span class="prog ${done === total && total ? 'done' : ''}">${done}/${total}</span></summary>
-        <div class="wk-body">${weekBody(w)}${w.kind === 'after' ? '' : `<div class="group"><div class="group-h">日曜ルーティン（${md(addDays(w.start, 6))}）</div>${routineList(addDays(w.start, 6))}</div>`}</div>
+        <div class="wk-body">${weekBody(w, { editable: true })}${w.kind === 'after' ? '' : `<div class="group"><div class="group-h">日曜ルーティン（${md(addDays(w.start, 6))}）</div>${routineList(addDays(w.start, 6))}</div>`}</div>
       </details>`;
-    }).join('')}`;
+    }).join('')}
+    <dialog id="wkDlg"></dialog>`;
 }
 bind.weeks = (entering) => {
-  bindWeekChecks();
+  bindRoutine();
+  bindWeekly(app, $('#wkDlg'), render);
   const cur = $('#cur-week');
   if (cur && entering) setTimeout(() => cur.scrollIntoView({ block: 'start' }), 0);
 };
@@ -482,10 +465,11 @@ function companies() {
     <ul class="colist">
       ${list.length ? list.map((c) => `
         <li><button data-co="${c.id}">
-          <span class="co-main"><b>${esc(c.name)}</b>${c.memo ? `<small>${esc(c.memo)}</small>` : ''}</span>
+          <span class="co-main"><b>${esc(c.name)}</b>${(() => { const e = nextCompanyEvent(c.id); return e ? `<small class="co-next">次：${md(e.date)}${e.time ? ` ${esc(e.time)}` : ''} ${esc(e.title)}</small>` : ''; })()}${c.memo ? `<small>${esc(c.memo)}</small>` : ''}</span>
           <span class="stage s-${esc(c.stage)}">${esc(c.stage)}</span>
         </button></li>`).join('') : '<li class="muted empty">まだありません</li>'}
     </ul>
+    ${Sync.isConfigured() || S.listMinkanEvents().length ? minkanEventsSection() : ''}
     <dialog id="coDlg"></dialog>`;
 }
 
@@ -497,6 +481,7 @@ function companyForm(c) {
     <label>会社名<input name="name" required value="${esc(c.name)}" autocomplete="off"></label>
     <label>選考段階<select name="stage">${plan.companyStages.map((s) => `<option ${c.stage === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
     <label>メモ<textarea name="memo" rows="3">${esc(c.memo)}</textarea></label>
+    ${isNew ? '' : `${companyEventsList(c.id)}<button type="button" class="restore" id="coEv">この会社の予定を追加</button>`}
     <div class="dlg-actions">
       ${isNew ? '' : '<button type="button" class="btn danger" id="coDel">削除</button>'}
       <span class="spacer"></span>
@@ -513,6 +498,7 @@ bind.companies = () => {
     dlg.innerHTML = companyForm(c);
     dlg.showModal();
     $('#coCancel', dlg).addEventListener('click', () => dlg.close());
+    $('#coEv', dlg)?.addEventListener('click', () => { dlg.close(); openMinkanEvent(dlg, null, id); });
     $('#coDel', dlg)?.addEventListener('click', () => {
       if (confirm(`「${c.name}」を削除しますか？`)) { dlg.close(); S.deleteCompany(id); }
     });
@@ -527,6 +513,7 @@ bind.companies = () => {
   };
   $('#addCo').addEventListener('click', () => open(null));
   app.querySelectorAll('[data-co]').forEach((b) => b.addEventListener('click', () => open(b.dataset.co)));
+  bindMinkanEvents(app, dlg);
 };
 
 // ---------- 方針 ----------
@@ -601,6 +588,7 @@ function settings() {
         <input type="checkbox" data-showcheck="${c.id}" ${S.hiddenChecks().includes(c.id) ? '' : 'checked'}></label>`).join('')}
     </section>
     <section class="card"><h2>計画</h2>
+      <a class="notice link-row" href="#/decisions">決めること <span>›</span></a>
       <a class="notice link-row" href="#/periods">期間と1日の型を直す <span>›</span></a>
       <a class="notice link-row" href="#/policy">方針・科目・1日の型を見る <span>›</span></a>
     </section>

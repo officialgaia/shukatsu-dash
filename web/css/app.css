@@ -399,3 +399,20 @@ dialog input[type=date], dialog input[type=time] { min-width: 0; max-width: 100%
 .th-move { display: flex; gap: 6px; }
 .th-move button { width: 40px; height: 36px; border: 1px solid var(--print); border-radius: 3px; background: var(--white); }
 .th-move button:disabled { opacity: .3; }
+
+/* ---- 週の項目の編集・月の目標・決めること・民間の予定 ---- */
+.tk-text { flex: 1; text-align: left; padding: 12px 0; min-height: 44px; }
+.tk-add { padding: 12px 0; }
+.tk-due { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.tk-due.late { color: var(--shu); }
+.tk-memo { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; white-space: pre-wrap; }
+.goals { margin: 4px 0 6px; }
+.goal-row { width: 100%; display: flex; gap: 12px; text-align: left; padding: 8px 0; font-size: 14px; border-top: 1px dashed var(--rule); }
+.goal-row:first-of-type { border-top: 0; }
+.goal-l { flex: none; width: 3em; color: var(--shu); font-size: 12px; padding-top: 2px; }
+.co-main small.co-next { color: var(--shu); }
+.inline-chk { display: flex; align-items: center; gap: 8px; }
+.inline-chk input { width: auto; }
+.plain-list li { padding: 6px 0; font-size: 14px; border-top: 1px dashed var(--rule); }
+.plain-list li:first-child { border-top: 0; }
+.page-h-row > .h-link { margin-left: 0; color: var(--shu); }

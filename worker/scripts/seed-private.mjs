@@ -13,7 +13,9 @@
 //   "policy":    { "public": ["..."], "private": ["..."], "insurance": ["..."] },
 //   "companies": [ { "id": "seed-1", "name": "...", "stage": "未エントリー", "memo": "..." } ],
 //   "periods":   [ { "id": "p-...", "name": "冬休み", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD",
-//                    "days": [ { "busy": "予定ありの時間", "free": "予定なしの時間" } × 7（日〜土） ] } ]
+//                    "days": [ { "busy": "予定ありの時間", "free": "予定なしの時間" } × 7（日〜土） ] } ],
+//   "tasks":     [ { "id": "t-...", "week": "週の月曜", "side": "minkan", "text": "..." } ],
+//   "decisions": [ { "id": "d-...", "title": "...", "note": "...", "due": "YYYY-MM-DD", "memo": "" } ]
 // }
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -49,6 +51,18 @@ if (data.policy) {
   if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(p.from) || !/^\d{4}-\d{2}-\d{2}$/.test(p.to) || !Array.isArray(p.days) || p.days.length !== 7) return;
   const days = p.days.map((x) => ({ busy: String(x.busy || ''), free: String(x.free || '') }));
   rows.push(['periods', id, { id, name: String(p.name || ''), from: p.from, to: p.to, days }]);
+});
+
+const SIDES = ['tocho', 'minkan'];
+(data.tasks || []).forEach((t) => {
+  const id = String(t.id || '').trim();
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(t.week) || !SIDES.includes(t.side) || !String(t.text || '').trim()) return;
+  rows.push(['tasks', id, { id, week: t.week, side: t.side, text: String(t.text).trim(), order: Number(t.order) || 0, done: false }]);
+});
+(data.decisions || []).forEach((d) => {
+  const id = String(d.id || '').trim();
+  if (!id || !String(d.title || '').trim()) return;
+  rows.push(['decisions', id, { id, title: String(d.title).trim(), note: String(d.note || ''), due: /^\d{4}-\d{2}-\d{2}$/.test(d.due) ? d.due : null, memo: String(d.memo || ''), done: !!d.done }]);
 });
 
 const counts = rows.reduce((m, [c]) => ((m[c] = (m[c] || 0) + 1), m), {});

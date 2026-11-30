@@ -14,6 +14,10 @@
 //   dayplans:   { 'YYYY-MM-DD': { choice: 'busy'|'free'|null, hours: 文字列|null, todo: 文字列|null, u } }  … 1日ごとの選択と上書き
 //   themes:     { '<id>': { id, subject, title, kind: 'full'|'frame', stage: 0〜3, order, u, del? } }  … 専門記述のテーマ
 //               stage：0=未着手 1=骨組み 2=書けた 3=覚えた（kind=frame は 1 まで）
+//   tasks:      { '<id>': { id, week: 週の月曜（試験後は試験後の開始日）, side: 'tocho'|'minkan', text, order, done, u, del? } }  … 週ごとにやること
+//   goals:      { 'YYYY-MM:tocho|minkan': { text, u } }  … 月ごとの目標
+//   decisions:  { '<id>': { id, title, note, due: 'YYYY-MM-DD'|null, memo, done, u, del? } }  … 決めること
+//   events には民間の予定として companyId（会社）と notifyDays（何日前に通知。null=なし）も入る
 // version … 端末に保存しているデータの形のバージョン（古い形は load() で変換する）
 //   daily の skip: ['tac'] … その日だけ一覧から消した毎日のチェック
 //   settings:   端末だけの設定（同期しない）
@@ -22,8 +26,8 @@
 import { uid } from './util.js';
 
 const KEY = 'shukatsu-dash:v1';
-export const SYNC_COLLS = ['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans', 'themes'];
-export const DATA_VERSION = 2;
+export const SYNC_COLLS = ['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans', 'themes', 'tasks', 'goals', 'decisions'];
+export const DATA_VERSION = 3;
 const listeners = new Set();
 
 function empty() {
@@ -267,6 +271,87 @@ export function deleteTheme(id) {
   put('themes', id, { id, del: true });
 }
 
+// ---- 週ごとにやること（都庁・民間） ----
+export function hasTasks() {
+  return Object.values(state.tasks || {}).some((t) => !t.del);
+}
+export function listTasks(week, side) {
+  return Object.values(state.tasks || {})
+    .filter((t) => !t.del && t.week === week && (!side || t.side === side))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+export function getTask(id) {
+  const t = state.tasks?.[id];
+  return t && !t.del ? t : null;
+}
+export function upsertTask(t) {
+  const id = t.id || `t-${uid()}`;
+  const cur = state.tasks?.[id];
+  const week = t.week || cur?.week;
+  const side = t.side || cur?.side;
+  const moved = cur && (week !== cur.week || side !== cur.side);
+  const last = Math.max(0, ...listTasks(week, side).filter((x) => x.id !== id).map((x) => x.order ?? 0)) + 1;
+  put('tasks', id, { ...cur, ...t, id, week, side, order: !cur || moved ? last : (cur.order ?? last) });
+  return id;
+}
+export function toggleTask(id) {
+  const t = getTask(id);
+  if (t) put('tasks', id, { ...t, done: !t.done });
+}
+export function moveTask(id, dir) {
+  const t = getTask(id);
+  if (!t) return;
+  const list = listTasks(t.week, t.side);
+  const i = list.findIndex((x) => x.id === id), j = i + dir;
+  if (j < 0 || j >= list.length) return;
+  list.forEach((x, k) => { if ((x.order ?? 0) !== k + 1) put('tasks', x.id, { ...x, order: k + 1 }); });
+  const a = state.tasks[list[i].id], b = state.tasks[list[j].id];
+  put('tasks', a.id, { ...a, order: j + 1 });
+  put('tasks', b.id, { ...b, order: i + 1 });
+}
+export function deleteTask(id) {
+  if (state.tasks?.[id]) put('tasks', id, { id, del: true });
+}
+
+// ---- 月ごとの目標 ----
+export function getGoal(month, side) {
+  return state.goals?.[`${month}:${side}`]?.text || '';
+}
+export function setGoal(month, side, text) {
+  put('goals', `${month}:${side}`, { text: String(text || '') });
+}
+
+// ---- 決めること ----
+/** 期限が近い順（期限なしは最後）。done=true は決定済み */
+export function listDecisions() {
+  return Object.values(state.decisions || {}).filter((d) => !d.del && d.title)
+    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || String(a.title).localeCompare(String(b.title), 'ja'));
+}
+export function getDecision(id) {
+  const d = state.decisions?.[id];
+  return d && !d.del ? d : null;
+}
+export function upsertDecision(d) {
+  const id = d.id || `d-${uid()}`;
+  put('decisions', id, { ...state.decisions?.[id], ...d, id });
+  return id;
+}
+export function deleteDecision(id) {
+  if (state.decisions?.[id]) put('decisions', id, { id, del: true });
+}
+
+// ---- 民間の予定（events の一部） ----
+export function listCompanyEvents(companyId) {
+  return Object.values(state.events || {}).filter((e) => !e.del && e.companyId === companyId)
+    .sort((a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')));
+}
+/** 民間の予定：会社にひもづくもの、または民間として入れたもの */
+export function listMinkanEvents(from, to) {
+  return Object.values(state.events || {})
+    .filter((e) => !e.del && (e.companyId || e.kind === 'minkan') && (!from || e.date >= from) && (!to || e.date <= to))
+    .sort((a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')));
+}
+
 // ---- 端末だけの設定 ----
 export function getSetting(k, dflt) {
   return k in state.settings ? state.settings[k] : dflt;
@@ -365,7 +450,7 @@ export function resetAll() {
     // 方針（profile）と期間の型（periods）は本人の設定なので、端末のリセットでは消さない
     if (c === 'profile' || c === 'periods') { next[c] = state[c]; continue; }
     for (const k of Object.keys(state[c])) {
-      next[c][k] = c === 'companies' || c === 'events' || c === 'themes' ? { id: k, del: true, u: now } : c === 'prefs' ? { u: now } : c === 'hours' ? { h: 0, tags: [], u: now } : { u: now };
+      next[c][k] = ['companies', 'events', 'themes', 'tasks', 'decisions'].includes(c) ? { id: k, del: true, u: now } : c === 'prefs' ? { u: now } : c === 'hours' ? { h: 0, tags: [], u: now } : { u: now };
       next.pending[`${c}\t${k}`] = true;
     }
   }

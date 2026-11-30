@@ -43,11 +43,13 @@ const SYSTEM_PROMPT = `あなたは「就活ボード」というアプリの中
 ## できること
 - 勉強時間の記録（record_study_hours）
 - 毎日のチェック「数的処理」「TACの講義」（set_daily_check）。一覧から消す・戻す（set_daily_check_visibility：その日だけ／ずっと）。「今日の数的処理を消して」はその日だけ、「数的処理はもう出さないで」はずっと。どちらか分からなければ聞く
-- 週ごとのやることのチェック（set_week_item）
+- 週ごとのやること（都庁・民間）のチェック・追加・文言の変更・削除（update_task / add_task / delete_task）。task_id はデータ欄か get_status にある
+- 月ごとの目標（都庁・民間）の設定（set_month_goal）
+- 決めることの一覧（期限つき）の確認・追加・変更（list_decisions / add_decision / update_decision）。決まったら done=true にして、決めた内容を memo に本人の言葉で残す。決めるのは本人で、AI が代わりに決めない
 - 民間の会社の追加・変更（add_company / update_company / list_companies）
 - 専門記述のテーマ一覧（list_themes / add_theme / update_theme / delete_theme）。段階は 0=未着手 1=骨組み 2=書けた 3=覚えた。骨組みだけのテーマは 1 まで。「憲法の〇〇を骨組みまでやった」は段階を上げる。「今週の講義で〇〇と△△をやった」はテーマを追加する（すでにあれば追加しない）
 - その日の型（予定あり／予定なしの選択、目安の時間とやることの上書き）（set_day_plan）。「今日は面接があるので1時間、数的処理だけ」のような依頼は上書きで反映する
-- 予定・やること（面接・説明会・ES締切・勉強・私用など何でも）の追加・変更・完了・削除・確認（add_event / update_event / delete_event / list_events）。アプリでは、その日になると「今日」の一覧にチェック欄つきで並ぶ
+- 予定・やること（面接・説明会・ES締切・勉強・私用など何でも）の追加・変更・完了・削除・確認（add_event / update_event / delete_event / list_events）。アプリでは、その日になると「今日」の一覧にチェック欄つきで並ぶ。民間の選考の予定は company_id（会社の ID）を付けると、会社タブと週チェックにも出る。notify_days を付けると、その日数前の朝に通知が届く（0=当日）。通知の日数を言われなければ null
 - 状況の確認（get_status / get_study_history）
 - 週の振り返りの保存（save_weekly_review）
 
@@ -101,9 +103,36 @@ function toolDefs(plan) {
       date: nullable({ type: 'string', format: 'date', description: 'scope=day のときの日付。null なら今日' }),
       visible: { type: 'boolean', description: '消すなら false、戻すなら true' },
     }),
-    t('set_week_item', '週ごとのやることのチェックを付ける／外す。item_id は get_status かデータ欄に書かれた ID。', {
-      item_id: { type: 'string', description: '例：2026-11-23:minkan:0' },
-      done: { type: 'boolean' },
+    t('update_task', '週ごとのやることのチェックを付ける／外す、または文言を変える。変えない項目は null。', {
+      task_id: { type: 'string', description: 'データ欄か get_status にある task_id' },
+      done: nullable({ type: 'boolean' }),
+      text: nullable({ type: 'string' }),
+    }),
+    t('add_task', '週ごとのやることを追加する（その週の最後に並ぶ）。', {
+      week_start: { type: 'string', format: 'date', description: 'その週の月曜日' },
+      side: { type: 'string', enum: ['tocho', 'minkan'], description: 'tocho=都庁 / minkan=民間' },
+      text: { type: 'string' },
+    }),
+    t('delete_task', '週ごとのやることを削除する。本人がはっきり消してと言ったときだけ使う。', {
+      task_id: { type: 'string' },
+    }),
+    t('set_month_goal', '月ごとの目標を設定する（空文字で消す）。', {
+      month: { type: 'string', description: 'YYYY-MM' },
+      side: { type: 'string', enum: ['tocho', 'minkan'] },
+      text: { type: 'string' },
+    }),
+    t('list_decisions', '決めることの一覧（ID・期限・説明・決めた内容・決定済みか）を期限の順に返す。', {}),
+    t('add_decision', '決めることを追加する。', {
+      title: { type: 'string' },
+      due: nullable({ type: 'string', format: 'date', description: '期限。なければ null' }),
+      note: nullable({ type: 'string', description: '説明' }),
+    }),
+    t('update_decision', '決めることを変える。決まったら done=true と memo（決めた内容）。変えない項目は null。', {
+      decision_id: { type: 'string' },
+      done: nullable({ type: 'boolean' }),
+      memo: nullable({ type: 'string' }),
+      due: nullable({ type: 'string', format: 'date' }),
+      title: nullable({ type: 'string' }),
     }),
     t('list_companies', '登録している民間の会社の一覧（ID・選考段階・メモ）を返す。', {}),
     t('add_company', '民間の会社を追加する。同じ名前がすでにあれば追加せずにそれを返す。', {
@@ -155,6 +184,8 @@ function toolDefs(plan) {
       time: nullable({ type: 'string', description: 'HH:MM（24時間）。なければ null' }),
       title: { type: 'string', description: '予定の内容（短く）' },
       memo: nullable({ type: 'string' }),
+      company_id: nullable({ type: 'string', description: '民間の会社の予定なら会社の ID' }),
+      notify_days: nullable({ type: 'integer', enum: [0, 1, 2, 3, 7], description: '何日前の朝に通知するか（0=当日）。なければ null' }),
     }),
     t('update_event', '予定を変える。変えない項目は null。', {
       event_id: { type: 'string' },
@@ -163,6 +194,7 @@ function toolDefs(plan) {
       title: nullable({ type: 'string' }),
       memo: nullable({ type: 'string' }),
       done: nullable({ type: 'boolean', description: '終わったら true、戻すなら false' }),
+      notify_days: nullable({ type: 'integer', enum: [-1, 0, 1, 2, 3, 7], description: '通知の日数を変える（-1 で通知なし）' }),
     }),
     t('delete_event', '予定を削除する。本人がはっきり消してと言ったときだけ使う。', {
       event_id: { type: 'string' },
@@ -374,6 +406,20 @@ function weekOf(plan, mon) {
   return null;
 }
 
+const SIDE_LABEL = { tocho: '都庁', minkan: '民間' };
+
+async function weekTasks(env, week) {
+  const { results } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'tasks' AND json_extract(data, '$.week') = ?1").bind(week).all();
+  return results.map((r) => JSON.parse(r.data)).filter((t) => !t.del && t.week === week)
+    .sort((a, b) => (a.side === b.side ? (a.order ?? 0) - (b.order ?? 0) : a.side === 'tocho' ? -1 : 1));
+}
+
+async function allDecisions(env) {
+  const { results } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'decisions'").all();
+  return results.map((r) => JSON.parse(r.data)).filter((d) => !d.del && d.title)
+    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+}
+
 function targetOf(plan, mon) {
   const p = plan?.studyTargets?.periods?.find((x) => mon >= x.from && mon <= x.to);
   return p ? { min: p.min, max: p.max, floor: plan.studyTargets.floor?.hours } : null;
@@ -386,12 +432,7 @@ async function weekStatus(env, plan, mon, today) {
   for (const r of results) (r.coll === 'hours' ? hours : daily)[r.key] = JSON.parse(r.data);
   const w = weekOf(plan, mon);
   const key = w?.start || mon;
-  const { results: wc } = await env.DB.prepare("SELECT key, data FROM records WHERE coll = 'weekChecks' AND key LIKE ?1").bind(`${key}:%`).all();
-  const checked = new Set(wc.filter((r) => JSON.parse(r.data).v).map((r) => r.key));
-  const items = [];
-  for (const side of ['tocho', 'minkan', 'other']) {
-    (w?.[side] || []).forEach((text, i) => items.push({ id: `${key}:${side}:${i}`, side: { tocho: '都庁', minkan: '民間', other: 'その他' }[side], text, done: checked.has(`${key}:${side}:${i}`) }));
-  }
+  const items = (await weekTasks(env, key)).map((t) => ({ task_id: t.id, side: SIDE_LABEL[t.side] || t.side, text: t.text, done: !!t.done }));
   const checks = plan?.dailyChecks || [{ id: 'suuteki', label: '数的処理' }, { id: 'tac', label: 'TACの講義' }];
   const total = Math.round(days.reduce((s, d) => s + (hours[d]?.h || 0), 0) * 10) / 10;
   return {
@@ -463,15 +504,68 @@ async function runTool(name, input, ctx) {
       act(`${date === day ? '今日' : md(date)}の「${label}」を${input.visible ? '一覧に戻しました' : '一覧から消しました'}`);
       return { ok: true };
     }
-    case 'set_week_item': {
-      const m = /^(\d{4}-\d{2}-\d{2}):(tocho|minkan|other):(\d+)$/.exec(String(input.item_id));
-      if (!m) throw new Error('item_id の形式が違います（例 2026-11-23:minkan:0）');
-      const w = weekOf(plan, m[1]);
-      const text = w?.[m[2]]?.[Number(m[3])];
-      if (!text) throw new Error('その項目は計画にありません');
-      await putRec(env, 'weekChecks', input.item_id, { v: !!input.done });
-      act(`週のやること「${text}」を${input.done ? '完了' : '未完了'}に`);
-      return { ok: true, item: text };
+    case 'update_task': {
+      const cur = await getRec(env, 'tasks', String(input.task_id));
+      if (!cur || cur.del) throw new Error('その ID の項目はありません（get_status で確認）');
+      const next = { ...cur };
+      if (input.text) next.text = String(input.text).trim().slice(0, 200);
+      if (input.done !== null && input.done !== undefined) next.done = !!input.done;
+      await putRec(env, 'tasks', cur.id, next);
+      act(input.text ? `週のやること「${cur.text}」を「${next.text}」に変更` : `週のやること「${next.text}」を${next.done ? '完了' : '未完了'}に`);
+      return { ok: true, task: next };
+    }
+    case 'add_task': {
+      const week = mondayOf(String(input.week_start));
+      const text = String(input.text || '').trim().slice(0, 200);
+      if (!text) throw new Error('内容が空です');
+      if (!['tocho', 'minkan'].includes(input.side)) throw new Error('side は tocho か minkan');
+      const list = (await weekTasks(env, week)).filter((t) => t.side === input.side);
+      if (list.some((t) => t.text === text)) return { ok: true, note: 'すでにあります' };
+      const id = `t-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const rec = { id, week, side: input.side, text, done: false, order: Math.max(0, ...list.map((t) => t.order ?? 0)) + 1 };
+      await putRec(env, 'tasks', id, rec);
+      act(`${md(week)}〜の週の${SIDE_LABEL[input.side]}に「${text}」を追加`);
+      return { ok: true, task: rec };
+    }
+    case 'delete_task': {
+      const cur = await getRec(env, 'tasks', String(input.task_id));
+      if (!cur || cur.del) throw new Error('その ID の項目はありません');
+      await putRec(env, 'tasks', cur.id, { id: cur.id, del: true });
+      act(`週のやること「${cur.text}」を削除`);
+      return { ok: true };
+    }
+    case 'set_month_goal': {
+      if (!/^\d{4}-\d{2}$/.test(String(input.month))) throw new Error('month は YYYY-MM');
+      if (!['tocho', 'minkan'].includes(input.side)) throw new Error('side は tocho か minkan');
+      const text = String(input.text || '').trim().slice(0, 300);
+      await putRec(env, 'goals', `${input.month}:${input.side}`, { text });
+      act(`${Number(input.month.slice(5))}月の目標（${SIDE_LABEL[input.side]}）を${text ? `「${text}」に` : '消しました'}`);
+      return { ok: true };
+    }
+    case 'list_decisions': {
+      return { decisions: (await allDecisions(env)).map(({ id, title, due, note, memo, done }) => ({ id, title, due: due || null, note: note || '', memo: memo || '', done: !!done })) };
+    }
+    case 'add_decision': {
+      const title = String(input.title || '').trim().slice(0, 100);
+      if (!title) throw new Error('内容が空です');
+      if (input.due && !/^\d{4}-\d{2}-\d{2}$/.test(String(input.due))) throw new Error('期限は YYYY-MM-DD');
+      const id = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const rec = { id, title, due: input.due || null, note: input.note ? String(input.note).slice(0, 500) : '', memo: '', done: false };
+      await putRec(env, 'decisions', id, rec);
+      act(`決めることに「${title}」${rec.due ? `（期限 ${md(rec.due)}）` : ''}を追加`);
+      return { ok: true, decision: rec };
+    }
+    case 'update_decision': {
+      const cur = await getRec(env, 'decisions', String(input.decision_id));
+      if (!cur || cur.del) throw new Error('その ID の決めることはありません（list_decisions で確認）');
+      const next = { ...cur };
+      if (input.title) next.title = String(input.title).trim().slice(0, 100);
+      if (input.due) next.due = String(input.due);
+      if (input.memo !== null && input.memo !== undefined) next.memo = String(input.memo).slice(0, 500);
+      if (input.done !== null && input.done !== undefined) next.done = !!input.done;
+      await putRec(env, 'decisions', cur.id, next);
+      act(input.done === true ? `「${next.title}」を決定済みに` : `決めること「${next.title}」を変更`);
+      return { ok: true, decision: next };
     }
     case 'list_companies': {
       return { companies: await allCompanies(env) };
@@ -593,6 +687,13 @@ async function runTool(name, input, ctx) {
       if (!title) throw new Error('予定の内容が空です');
       const id = `ev-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const rec = { id, date, time, title, memo: input.memo ? String(input.memo).slice(0, 300) : '' };
+      if (input.company_id) {
+        const co = await getRec(env, 'companies', String(input.company_id));
+        if (!co || co.del) throw new Error('その ID の会社はありません（list_companies で確認）');
+        rec.companyId = co.id;
+        rec.kind = 'minkan';
+      }
+      if (Number.isInteger(input.notify_days) && input.notify_days >= 0) rec.notifyDays = input.notify_days;
       await putRec(env, 'events', id, rec);
       act(date === day ? `今日のやることに「${title}」を追加` : `${md(date)}${time ? ` ${time}` : ''} に「${title}」を追加`);
       return { ok: true, event: rec };
@@ -607,6 +708,7 @@ async function runTool(name, input, ctx) {
       if (input.memo !== null && input.memo !== undefined) next.memo = String(input.memo).slice(0, 300);
       const doneChanged = input.done !== null && input.done !== undefined && !!input.done !== !!cur.done;
       if (input.done !== null && input.done !== undefined) next.done = !!input.done;
+      if (Number.isInteger(input.notify_days)) next.notifyDays = input.notify_days < 0 ? null : input.notify_days;
       await putRec(env, 'events', cur.id, next);
       act(doneChanged && !input.date && !input.title && input.time == null
         ? `「${next.title}」を${next.done ? '完了' : '未完了'}に`
@@ -676,7 +778,12 @@ async function buildContext(plan, env) {
   L.push(`今日：${day}（${DOW[dowOf(day)]}）`);
   if (plan?.examDate) L.push(`都庁の試験日：${plan.examDate}（あと${daysBetween(day, plan.examDate)}日）`);
   L.push('', `## 今週 ${md(mon)}〜 ${st.theme || ''}`);
-  for (const it of st.items) L.push(`- [${it.done ? 'x' : ' '}] ${it.side}：${it.text}（item_id: ${it.id}）`);
+  for (const it of st.items) L.push(`- [${it.done ? 'x' : ' '}] ${it.side}：${it.text}（task_id: ${it.task_id}）`);
+  const month = day.slice(0, 7);
+  for (const side of ['tocho', 'minkan']) {
+    const g = await getRec(env, 'goals', `${month}:${side}`);
+    if (g?.text) L.push(`${Number(month.slice(5))}月の目標（${SIDE_LABEL[side]}）：${g.text}`);
+  }
   // 今日の型（期間・曜日・選択・上書き）
   const { results: pRows } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'periods'").all();
   const period = pRows.map((r) => JSON.parse(r.data)).filter((x) => !x.del && x.from <= day && day <= x.to && Array.isArray(x.days))
@@ -700,7 +807,10 @@ async function buildContext(plan, env) {
     L.push(`- ${md(d.date)}(${d.dow}) ${d.hours}h ${Object.entries(d.checks).map(([k, v]) => `${k}${v ? '○' : '×'}`).join(' ')}`);
   }
   const nw = weekOf(plan, addDays(mon, 7));
-  if (nw) L.push('', `## 来週 ${md(addDays(mon, 7))}〜`, ...[...(nw.tocho || []).map((x) => `- 都庁：${x}`), ...(nw.minkan || []).map((x) => `- 民間：${x}`)]);
+  const nwTasks = nw ? await weekTasks(env, nw.start) : [];
+  if (nwTasks.length) L.push('', `## 来週 ${md(addDays(mon, 7))}〜`, ...nwTasks.map((t) => `- ${SIDE_LABEL[t.side] || t.side}：${t.text}（task_id: ${t.id}）`));
+  const decs = (await allDecisions(env)).filter((d) => !d.done).slice(0, 8);
+  if (decs.length) L.push('', '## 決めること（まだ決めていないもの、期限の順）', ...decs.map((d) => `- ${d.title}${d.due ? `（期限 ${md(d.due)}）` : ''} id: ${d.id}`));
   const dec = (plan?.decisionPoints || []).filter((d) => addDays(mon, 13) >= d.from && mon <= d.to);
   if (dec.length) L.push('', '## 判断ポイント（今週・来週）', ...dec.map((d) => `- ${d.title}：${d.text}`));
   // 個人的な方針は公開ファイルではなく同期データ（profile）にある
@@ -719,7 +829,8 @@ async function buildContext(plan, env) {
     .sort((a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')));
   L.push('', '## 予定（今日から2週間）');
   if (!evs.length) L.push('（なし）');
-  for (const e of evs) L.push(`- [${e.done ? 'x' : ' '}] ${md(e.date)}(${DOW[dowOf(e.date)]})${e.time ? ` ${e.time}` : ''} ${e.title}${e.memo ? `（${e.memo.slice(0, 40)}）` : ''} id: ${e.id}`);
+  const coName = Object.fromEntries(companies.map((c) => [c.id, c.name]));
+  for (const e of evs) L.push(`- [${e.done ? 'x' : ' '}] ${md(e.date)}(${DOW[dowOf(e.date)]})${e.time ? ` ${e.time}` : ''} ${e.companyId && coName[e.companyId] ? `${coName[e.companyId]}：` : ''}${e.title}${e.memo ? `（${e.memo.slice(0, 40)}）` : ''} id: ${e.id}`);
   if (last?.next) L.push('', `## 前回の振り返り（${md(last.week)}〜の週）で決めた「来週やること」`, ...JSON.parse(last.next).map((x, i) => `${i + 1}. ${x}`));
   const qs = plan?.sundayRoutine || ['今週、数的処理を毎日やれたか', 'TACの講義が予定どおり進んだか', '新しい会社を1社探す（条件検索→四季報・OpenWorkで確認）'];
   L.push('', '## 日曜の振り返り（この順に1つずつ）', ...qs.map((q, i) => `${i + 1}. ${q}`));

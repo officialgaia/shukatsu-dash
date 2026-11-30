@@ -80,7 +80,7 @@ async function config(env) {
     settings,
     devices: n,
     planLoaded: !!plan,
-    preview: { morning: morningMessage(plan, day, await eventsOn(env, day), await hiddenChecks(env)), sunday: sundayMessage(plan, day) },
+    preview: { morning: morningMessage(plan, day, await loadDayData(env, day)), sunday: sundayMessage(plan, day) },
   };
 }
 
@@ -110,7 +110,7 @@ async function testPush(body, env) {
   if (!results.length) throw new NotifyError(404, 'この端末は通知に登録されていません');
   const plan = await loadPlan(env);
   const today = jstNow().day;
-  const msg = morningMessage(plan, today, await eventsOn(env, today), await hiddenChecks(env));
+  const msg = morningMessage(plan, today, await loadDayData(env, today));
   const out = await sendToAll(results, { ...msg, title: `【テスト】${msg.title}`, tag: 'test' }, v, env, { ttl: 600 });
   return out;
 }
@@ -150,8 +150,9 @@ export async function runScheduled(env, now = Date.now()) {
   const { day, minutes, dow } = jstNow(now);
   const settings = await getSettings(env);
   const due = [];
-  for (const kind of ['morning', 'sunday']) {
-    const s = settings[kind];
+  for (const kind of ['morning', 'sunday', 'remind']) {
+    // 朝の通知を切っていても、予定のお知らせだけは朝の時刻に送る
+    const s = kind === 'remind' ? { on: !settings.morning.on, time: settings.morning.time } : settings[kind];
     if (!s.on) continue;
     if (kind === 'sunday' && dow !== 0) continue;
     const [h, m] = s.time.split(':').map(Number);
@@ -168,11 +169,18 @@ export async function runScheduled(env, now = Date.now()) {
   const done = [];
   for (const kind of due) {
     // 先に記録を入れ、入れられたとき（＝まだ送っていない）だけ送る
+    let msg;
+    if (kind === 'remind') {
+      const list = (await loadDayData(env, day)).reminders;
+      if (!list.length) continue;
+      msg = remindMessage(day, list);
+    }
     const r = await env.DB.prepare('INSERT OR IGNORE INTO notify_log (kind, day, sent_at) VALUES (?1, ?2, ?3)').bind(kind, day, now).run();
     if (!r.meta.changes) continue;
-    const msg = kind === 'morning' ? morningMessage(plan, day, await eventsOn(env, day), await hiddenChecks(env)) : sundayMessage(plan, day);
+    if (kind === 'morning') msg = morningMessage(plan, day, await loadDayData(env, day));
+    if (kind === 'sunday') msg = sundayMessage(plan, day);
     // 朝の通知はその日のうちだけ意味があるので、届かなければ3時間で捨てる
-    const result = await sendToAll(subs, { ...msg, tag: kind }, v, env, { ttl: kind === 'morning' ? 3 * 3600 : 2 * 3600, topic: kind });
+    const result = await sendToAll(subs, { ...msg, tag: kind }, v, env, { ttl: kind === 'sunday' ? 2 * 3600 : 3 * 3600, topic: kind });
     done.push({ kind, ...result });
   }
   // 古い記録を掃除
@@ -217,9 +225,7 @@ function titleFor(plan, day) {
 
 /** その日の予定（時刻順） */
 export async function eventsOn(env, day) {
-  const { results } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'events'").all();
-  return results.map((r) => JSON.parse(r.data)).filter((e) => !e.del && e.date === day)
-    .sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
+  return (await loadDayData(env, day)).events;
 }
 
 /** ずっと消している毎日のチェック */
@@ -228,18 +234,62 @@ export async function hiddenChecks(env) {
   return r ? JSON.parse(r.data).hidden || [] : [];
 }
 
-export function morningMessage(plan, day, events = [], hidden = []) {
+const byTime = (a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99'));
+
+/** 朝の通知に使う同期データ：今日の予定・今週の項目・決めること・予定のお知らせ */
+export async function loadDayData(env, day) {
+  const { results } = await env.DB.prepare("SELECT coll, data FROM records WHERE coll IN ('events', 'tasks', 'decisions', 'companies')").all();
+  const rows = { events: [], tasks: [], decisions: [], companies: [] };
+  for (const r of results) {
+    const d = JSON.parse(r.data);
+    if (!d.del) rows[r.coll].push(d);
+  }
+  const names = Object.fromEntries(rows.companies.map((c) => [c.id, c.name]));
+  const named = (e) => ({ ...e, company: e.companyId ? names[e.companyId] || '' : '' });
+  const mon = mondayOf(day);
+  return {
+    events: rows.events.filter((e) => e.date === day).sort(byTime).map(named),
+    tasks: rows.tasks.length ? rows.tasks.filter((t) => t.week === mon).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : null,
+    decisions: rows.decisions.filter((d) => d.title && !d.done && d.due && d.due >= mon && d.due <= addDays(mon, 6)).sort((a, b) => a.due.localeCompare(b.due)),
+    reminders: reminders(rows.events, day).map(named),
+    hidden: await hiddenChecks(env),
+  };
+}
+
+/** 「〇日前に通知」を付けた予定のうち、今日がその日のもの（当日の分も含む） */
+export function reminders(events, day) {
+  return events.filter((e) => !e.del && !e.done && Number.isInteger(e.notifyDays) && e.notifyDays >= 0 && addDays(e.date, -e.notifyDays) === day).sort(byTime);
+}
+
+function evText(e, day) {
+  const when = e.date === day ? '今日' : `${md(e.date)}（${daysBetween(day, e.date)}日後）`;
+  return `${when}${e.time ? ` ${e.time}` : ''} ${e.company ? `${e.company}：` : ''}${e.title}`;
+}
+
+export function remindMessage(day, list) {
+  return { title: '予定のお知らせ', body: list.map((e) => evText(e, day)).join('\n'), url: './#/companies' };
+}
+
+export function morningMessage(plan, day, { events = [], hidden = [], tasks = null, decisions = [], reminders: rem = [] } = {}) {
   const w = weekOf(plan, day);
   const lines = decisionsOf(plan, day).map((d) => `【${d.title}】${d.text}`);
-  if (events.length) lines.push(`今日の予定：${events.map((e) => `${e.time ? `${e.time} ` : ''}${e.title}`).join('、')}`);
-  if (w) {
-    const tocho = (w.tocho || []).join('・');
-    const minkan = (w.minkan || []).join('・');
-    const theme = [tocho && `今週：${tocho}`, minkan && `民間：${minkan}`].filter(Boolean).join('／');
-    lines.push(`${theme || '今週のテーマを確認'}。${hidden.includes('suuteki') ? '' : '今日も数的処理から'}`.replace(/。$/, ''));
-  } else {
-    lines.push(hidden.includes('suuteki') ? '今日もコツコツと' : '今日も数的処理から');
+  for (const d of decisions) lines.push(`【決めること】${d.title}（期限 ${md(d.due)}）`);
+  if (events.length) lines.push(`今日の予定：${events.map((e) => `${e.time ? `${e.time} ` : ''}${e.company ? `${e.company}：` : ''}${e.title}`).join('、')}`);
+  const ahead = rem.filter((e) => e.date !== day);
+  if (ahead.length) lines.push(`近づいている予定：${ahead.map((e) => evText(e, day)).join('、')}`);
+  const tail = hidden.includes('suuteki') ? '' : '今日も数的処理から';
+  let theme = '';
+  if (tasks) {
+    const left = tasks.filter((t) => !t.done);
+    const part = (side, label) => {
+      const t = left.filter((x) => x.side === side).map((x) => x.text).join('・');
+      return t && `${label}${t}`;
+    };
+    theme = tasks.length && !left.length ? '今週の項目はすべて済みです' : [part('tocho', '今週：'), part('minkan', '民間：')].filter(Boolean).join('／');
+  } else if (w) {
+    theme = (w.tocho || []).length ? `今週：${w.tocho.join('・')}` : '';
   }
+  lines.push([theme, tail].filter(Boolean).join('。') || '今日もコツコツと');
   return { title: titleFor(plan, day), body: lines.join('\n'), url: './#/home' };
 }
 
