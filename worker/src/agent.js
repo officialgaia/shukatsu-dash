@@ -344,7 +344,7 @@ async function callClaude(c, context, messages, tools, env, lastRound) {
     tools,
     // 上限に達したら、ツールを使わずに答えてもらう
     ...(lastRound ? { tool_choice: { type: 'none' } } : {}),
-    messages,
+    messages: withCacheMark(messages),
   };
   params.betas = ['thinking-binding-controls-2026-08-01'];
   if (FALLBACK_MODELS.has(c.model)) {
@@ -353,7 +353,11 @@ async function callClaude(c, context, messages, tools, env, lastRound) {
   }
   let res;
   try {
+    const t0 = Date.now();
     res = await client.beta.messages.create(params);
+    const u = res.usage || {};
+    // 速さとキャッシュの効き具合の確認用（wrangler tail で見られる。会話の中身は出さない）
+    console.log('claude', JSON.stringify({ ms: Date.now() - t0, in: u.input_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens, out: u.output_tokens }));
     const dropped = (res.input_transformations || []).filter((t) => t.type === 'thinking_dropped');
     if (dropped.length) console.log('thinking dropped', JSON.stringify(dropped.map((t) => t.reason)));
   } catch (e) {
@@ -372,6 +376,20 @@ async function callClaude(c, context, messages, tools, env, lastRound) {
   if (res.stop_reason === 'refusal') throw new AgentError(422, 'この内容には AI が答えられませんでした。言い方を変えて送ってください。');
   if (res.stop_reason === 'max_tokens') throw new AgentError(502, 'AI の返事が長すぎて途中で切れました。もう一度送ってください。');
   return res;
+}
+
+/**
+ * 会話の最後のメッセージにキャッシュの印を付けた写しを返す（保存する会話そのものは変えない）。
+ * ツールを使うたびと、次の質問のときに、それまでの会話をキャッシュから読めるので、返事が早くなる。
+ */
+function withCacheMark(messages) {
+  if (!messages.length) return messages;
+  const last = messages[messages.length - 1];
+  const content = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : [...last.content];
+  const i = content.length - 1;
+  if (i < 0 || !['text', 'tool_result'].includes(content[i].type)) return messages;
+  content[i] = { ...content[i], cache_control: { type: 'ephemeral' } };
+  return [...messages.slice(0, -1), { ...last, content }];
 }
 
 function textOf(content) {
