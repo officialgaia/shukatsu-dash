@@ -2,6 +2,7 @@ import * as S from './store.js';
 import * as Sync from './sync.js';
 import { aiView, bindAi, enterAi, setAiRerender } from './ai.js';
 import { dayPlanBlock, bindDayPlan, periodsView, bindPeriods } from './dayplan.js';
+import { themesView, bindThemes, themesSummary, bindThemesSummary } from './themes.js';
 import { notifySection, installSection, bindNotify, resetNotify, setNotifyRerender, refreshSubscription, device } from './notify.js';
 import {
   today, addDays, daysBetween, mondayOf, weekDays, md, mdDow, dow, isSunday, esc, fmtH,
@@ -52,7 +53,7 @@ async function boot() {
 function route() {
   const id = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'home';
   if (id === 'review') return 'ai'; // 以前の振り返り画面は AI タブに統合
-  return [...TABS.map((t) => t.id), 'settings', 'policy', 'periods'].includes(id) ? id : 'home';
+  return [...TABS.map((t) => t.id), 'settings', 'policy', 'periods', 'themes'].includes(id) ? id : 'home';
 }
 
 /** '#/ai/review' の 'review' の部分 */
@@ -79,7 +80,8 @@ function render() {
     enterAi(sub);
   }
   if (entering && r === 'settings') resetNotify();
-  const views = { home, record, weeks, companies, policy, settings, ai: aiView, periods: () => periodsView(plan) };
+  const views = { home, record, weeks, companies, policy, settings, ai: aiView, periods: () => periodsView(plan), themes: () => themesView(plan) };
+  bind.themes = () => bindThemes(plan, render);
   bind.periods = bindPeriods;
   bind.ai = bindAi;
   app.innerHTML = views[r]();
@@ -243,6 +245,8 @@ function home() {
       ${w ? weekBody(w) : '<p class="muted">予定がありません</p>'}
     </section>
 
+    ${themesSummary(plan)}
+
     <section class="sec">
       <h2>勉強時間<a class="h-link" href="#/record">記録する</a></h2>
       ${hoursBar(total, t)}
@@ -333,6 +337,7 @@ function lastReviewCard() {
 const bind = {};
 bind.home = () => {
   bindEvents();
+  bindThemesSummary();
   bindDayPlan(plan, today());
   app.querySelectorAll('[data-daily]').forEach((b) => b.addEventListener('click', () => S.toggleDaily(today(), b.dataset.daily)));
   bindWeekChecks();

@@ -12,6 +12,8 @@
 //   routine:    { '<日曜の日付>:<番号>': { v, u } }  … 日曜ルーティンのチェック
 //   periods:    { '<id>': { id, name, from, to, days: [{ busy, free }] × 7（0=日…6=土）, u, del? } }  … 期間ごとの型
 //   dayplans:   { 'YYYY-MM-DD': { choice: 'busy'|'free'|null, hours: 文字列|null, todo: 文字列|null, u } }  … 1日ごとの選択と上書き
+//   themes:     { '<id>': { id, subject, title, kind: 'full'|'frame', stage: 0〜3, order, u, del? } }  … 専門記述のテーマ
+//               stage：0=未着手 1=骨組み 2=書けた 3=覚えた（kind=frame は 1 まで）
 // version … 端末に保存しているデータの形のバージョン（古い形は load() で変換する）
 //   daily の skip: ['tac'] … その日だけ一覧から消した毎日のチェック
 //   settings:   端末だけの設定（同期しない）
@@ -20,7 +22,7 @@
 import { uid } from './util.js';
 
 const KEY = 'shukatsu-dash:v1';
-export const SYNC_COLLS = ['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans'];
+export const SYNC_COLLS = ['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans', 'themes'];
 export const DATA_VERSION = 2;
 const listeners = new Set();
 
@@ -219,6 +221,52 @@ export function setDayPlan(day, patch) {
   put('dayplans', day, { ...getDayPlan(day), ...patch });
 }
 
+// ---- 専門記述のテーマ ----
+export function listThemes(subject) {
+  return Object.values(state.themes || {})
+    .filter((t) => !t.del && t.subject && (!subject || t.subject === subject))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.title).localeCompare(String(b.title), 'ja'));
+}
+export function getTheme(id) {
+  const t = state.themes?.[id];
+  return t && !t.del ? t : null;
+}
+export function upsertTheme(t) {
+  const id = t.id || `th-${uid()}`;
+  const cur = state.themes?.[id];
+  const subject = t.subject || cur?.subject;
+  const last = Math.max(0, ...listThemes(subject).filter((x) => x.id !== id).map((x) => x.order ?? 0)) + 1;
+  // 新しいテーマと、科目を移したテーマは、その科目の最後に並べる
+  const moved = cur && subject !== cur.subject;
+  const order = !cur || moved ? last : (cur.order ?? last);
+  const next = { ...cur, ...t, id, subject, order };
+  if (next.kind === 'frame' && next.stage > 1) next.stage = 1; // 骨組みだけのテーマは「骨組み」まで
+  put('themes', id, next);
+  return id;
+}
+export function setThemeStage(id, stage) {
+  const t = getTheme(id);
+  if (t) upsertTheme({ ...t, stage: Math.max(0, Math.min(t.kind === 'frame' ? 1 : 3, stage)) });
+}
+/** 同じ科目の中で1つ上（dir=-1）／下（dir=1）と入れ替える */
+export function moveTheme(id, dir) {
+  const t = getTheme(id);
+  if (!t) return;
+  const list = listThemes(t.subject);
+  const i = list.findIndex((x) => x.id === id);
+  const j = i + dir;
+  if (j < 0 || j >= list.length) return;
+  // 並び順を 1, 2, 3 … に振り直してから入れ替える（同じ order が混ざっていても崩れない）
+  list.forEach((x, k) => { if ((x.order ?? 0) !== k + 1) put('themes', x.id, { ...x, order: k + 1 }); });
+  const a = state.themes[list[i].id], b = state.themes[list[j].id];
+  put('themes', a.id, { ...a, order: j + 1 });
+  put('themes', b.id, { ...b, order: i + 1 });
+}
+export function deleteTheme(id) {
+  if (!state.themes?.[id]) return;
+  put('themes', id, { id, del: true });
+}
+
 // ---- 端末だけの設定 ----
 export function getSetting(k, dflt) {
   return k in state.settings ? state.settings[k] : dflt;
@@ -317,7 +365,7 @@ export function resetAll() {
     // 方針（profile）と期間の型（periods）は本人の設定なので、端末のリセットでは消さない
     if (c === 'profile' || c === 'periods') { next[c] = state[c]; continue; }
     for (const k of Object.keys(state[c])) {
-      next[c][k] = c === 'companies' || c === 'events' ? { id: k, del: true, u: now } : c === 'prefs' ? { u: now } : c === 'hours' ? { h: 0, tags: [], u: now } : { u: now };
+      next[c][k] = c === 'companies' || c === 'events' || c === 'themes' ? { id: k, del: true, u: now } : c === 'prefs' ? { u: now } : c === 'hours' ? { h: 0, tags: [], u: now } : { u: now };
       next.pending[`${c}\t${k}`] = true;
     }
   }

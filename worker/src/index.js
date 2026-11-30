@@ -10,7 +10,7 @@ import { handleNotify, NotifyError, runScheduled } from './notify.js';
 import { handleAgent, AgentError } from './agent.js';
 
 // profile（方針）は端末からは書き換えない想定だが、同じ内容を送り返しても弾かれないよう受け付ける（新しい方が勝つ）
-const COLLS = new Set(['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans']);
+const COLLS = new Set(['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans', 'themes']);
 const MAX_CHANGES = 1000;
 const MAX_DATA_BYTES = 4096;
 const MAX_BODY_BYTES = 1_000_000;

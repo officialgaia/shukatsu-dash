@@ -378,3 +378,24 @@ form + p, .btn + p, .btn-row + p, .btn.wide + p { margin-top: 12px; }
 /* 日付・時刻の欄が2列の中でははみ出さないように */
 .row2 > label { min-width: 0; }
 dialog input[type=date], dialog input[type=time] { min-width: 0; max-width: 100%; }
+
+/* ---- 専門記述のテーマ（①） ---- */
+.th-sum li a { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; color: var(--pencil); border-top: 1px dashed var(--rule); font-size: 15px; }
+.th-sum li:first-child a { border-top: 0; }
+.th-sum-n { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.th-seg { overflow-x: auto; }
+.th-seg button { min-width: 56px; white-space: nowrap; }
+.th-block { margin-bottom: 26px; }
+.th-cols { display: grid; grid-template-columns: 1fr auto; font-size: 11px; color: var(--muted); margin: 6px 0 0; }
+.th-col-labels, .th-ovals { display: grid; grid-template-columns: repeat(3, 44px); justify-items: center; }
+.th-row { display: grid; grid-template-columns: 1fr auto; align-items: center; border-top: 1px dashed var(--rule); }
+.th-list li:first-child { border-top: 0; }
+.th-title { text-align: left; padding: 10px 6px 10px 0; min-width: 0; }
+.th-title span { display: block; }
+.th-title small { display: block; font-size: 12px; color: var(--muted); }
+.th-oval { width: 44px; height: 44px; display: grid; place-items: center; }
+.th-oval.on .box { border-color: var(--pencil); background: radial-gradient(ellipse at 40% 35%, #3A3D42 0%, var(--pencil) 70%); }
+.th-oval-gap { width: 44px; }
+.th-move { display: flex; gap: 6px; }
+.th-move button { width: 40px; height: 36px; border: 1px solid var(--print); border-radius: 3px; background: var(--white); }
+.th-move button:disabled { opacity: .3; }

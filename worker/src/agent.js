@@ -45,6 +45,7 @@ const SYSTEM_PROMPT = `あなたは「就活ボード」というアプリの中
 - 毎日のチェック「数的処理」「TACの講義」（set_daily_check）。一覧から消す・戻す（set_daily_check_visibility：その日だけ／ずっと）。「今日の数的処理を消して」はその日だけ、「数的処理はもう出さないで」はずっと。どちらか分からなければ聞く
 - 週ごとのやることのチェック（set_week_item）
 - 民間の会社の追加・変更（add_company / update_company / list_companies）
+- 専門記述のテーマ一覧（list_themes / add_theme / update_theme / delete_theme）。段階は 0=未着手 1=骨組み 2=書けた 3=覚えた。骨組みだけのテーマは 1 まで。「憲法の〇〇を骨組みまでやった」は段階を上げる。「今週の講義で〇〇と△△をやった」はテーマを追加する（すでにあれば追加しない）
 - その日の型（予定あり／予定なしの選択、目安の時間とやることの上書き）（set_day_plan）。「今日は面接があるので1時間、数的処理だけ」のような依頼は上書きで反映する
 - 予定・やること（面接・説明会・ES締切・勉強・私用など何でも）の追加・変更・完了・削除・確認（add_event / update_event / delete_event / list_events）。アプリでは、その日になると「今日」の一覧にチェック欄つきで並ぶ
 - 状況の確認（get_status / get_study_history）
@@ -72,6 +73,8 @@ const SYSTEM_PROMPT = `あなたは「就活ボード」というアプリの中
 
 // ---------- ツールの定義 ----------
 function toolDefs(plan) {
+  const senmonSubjects = (plan?.subjects?.senmon?.targets || []).map((x) => x.subject);
+  if (!senmonSubjects.length) senmonSubjects.push('憲法', '行政法', '政治学', '行政学', '民法');
   const checkIds = (plan?.dailyChecks || [{ id: 'suuteki' }, { id: 'tac' }]).map((c) => c.id);
   const t = (name, description, properties) => ({
     name, description, strict: true,
@@ -116,6 +119,25 @@ function toolDefs(plan) {
     }),
     t('get_study_history', '直近の週ごとの勉強時間の合計と目標を返す。', {
       weeks: { type: 'integer', description: '何週分（1〜12）' },
+    }),
+    t('list_themes', '専門記述のテーマ一覧（ID・科目・区分・段階）と、科目ごとの進み具合を返す。subject で絞れる。', {
+      subject: nullable({ type: 'string', enum: senmonSubjects }),
+    }),
+    t('add_theme', '専門記述のテーマを追加する。同じ科目に同じ名前があれば追加しない。', {
+      subject: { type: 'string', enum: senmonSubjects },
+      title: { type: 'string' },
+      kind: { type: 'string', enum: ['full', 'frame'], description: 'full=完成答案 / frame=骨組みだけ' },
+      stage: { type: 'integer', enum: [0, 1, 2, 3], description: '0=未着手 1=骨組み 2=書けた 3=覚えた' },
+    }),
+    t('update_theme', 'テーマの段階・名前・区分・科目を変える。変えない項目は null。', {
+      theme_id: { type: 'string' },
+      stage: nullable({ type: 'integer', enum: [0, 1, 2, 3] }),
+      title: nullable({ type: 'string' }),
+      kind: nullable({ type: 'string', enum: ['full', 'frame'] }),
+      subject: nullable({ type: 'string', enum: senmonSubjects }),
+    }),
+    t('delete_theme', 'テーマを削除する。本人がはっきり消してと言ったときだけ使う。', {
+      theme_id: { type: 'string' },
     }),
     t('set_day_plan', 'その日の型を決める・上書きする。choice は予定あり(busy)／予定なし(free)の選択。hours と todo はその日だけの上書き。reset=true で上書きを消して型に戻す。変えない項目は null。', {
       date: { type: 'string', format: 'date' },
@@ -494,6 +516,49 @@ async function runTool(name, input, ctx) {
       }
       return { weeks };
     }
+    case 'list_themes': {
+      const all = await allThemes(env);
+      return { themes: input.subject ? all.filter((x) => x.subject === input.subject) : all, progress: themeProgress(plan, all) };
+    }
+    case 'add_theme': {
+      const title = String(input.title || '').trim().slice(0, 100);
+      if (!title) throw new Error('テーマ名が空です');
+      const all = await allThemes(env);
+      const same = all.find((x) => x.subject === input.subject && x.title.replace(/\s/g, '') === title.replace(/\s/g, ''));
+      if (same) return { ok: false, already: same, note: '同じテーマがすでにあります。段階を変えるなら update_theme' };
+      const kind = input.kind === 'frame' ? 'frame' : 'full';
+      const stage = Math.min(kind === 'frame' ? 1 : 3, Math.max(0, Number(input.stage) || 0));
+      const order = Math.max(0, ...all.filter((x) => x.subject === input.subject).map((x) => x.order || 0)) + 1;
+      const id = `th-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const rec = { id, subject: input.subject, title, kind, stage, order };
+      await putRec(env, 'themes', id, rec);
+      act(`専門記述（${input.subject}）に「${title}」を追加${stage ? `（${STAGE_LABELS[stage]}）` : ''}`);
+      return { ok: true, theme: rec };
+    }
+    case 'update_theme': {
+      const cur = await getRec(env, 'themes', String(input.theme_id));
+      if (!cur || cur.del) throw new Error('その ID のテーマはありません（list_themes で確認）');
+      const next = { ...cur };
+      if (input.title) next.title = String(input.title).trim().slice(0, 100);
+      if (input.kind) next.kind = input.kind;
+      if (input.subject && input.subject !== cur.subject) {
+        next.subject = input.subject;
+        const all = await allThemes(env);
+        next.order = Math.max(0, ...all.filter((x) => x.subject === input.subject).map((x) => x.order || 0)) + 1;
+      }
+      if (input.stage !== null && input.stage !== undefined) next.stage = Number(input.stage);
+      next.stage = Math.min(next.kind === 'frame' ? 1 : 3, Math.max(0, Number(next.stage) || 0));
+      await putRec(env, 'themes', cur.id, next);
+      act(`専門記述「${next.title}」を${STAGE_LABELS[next.stage]}に`);
+      return { ok: true, theme: next };
+    }
+    case 'delete_theme': {
+      const cur = await getRec(env, 'themes', String(input.theme_id));
+      if (!cur || cur.del) throw new Error('その ID のテーマはありません');
+      await putRec(env, 'themes', cur.id, { id: cur.id, del: true });
+      act(`専門記述「${cur.title}」を削除`);
+      return { ok: true };
+    }
     case 'set_day_plan': {
       const date = String(input.date);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日付は YYYY-MM-DD で指定してください');
@@ -571,6 +636,27 @@ async function runTool(name, input, ctx) {
   }
 }
 
+const STAGE_LABELS = ['未着手', '骨組み', '書けた', '覚えた'];
+
+async function allThemes(env) {
+  const { results } = await env.DB.prepare("SELECT data FROM records WHERE coll = 'themes'").all();
+  return results.map((r) => JSON.parse(r.data)).filter((x) => !x.del && x.subject)
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
+}
+
+/** アプリと同じ数え方：骨組み＝骨組み以上の数／全目標数、覚えた＝覚えた完成答案の数／完成答案の目標数 */
+function themeProgress(plan, all) {
+  return (plan?.subjects?.senmon?.targets || []).map((t) => {
+    const list = all.filter((x) => x.subject === t.subject);
+    return {
+      subject: t.subject,
+      registered: list.length,
+      framed: `${list.filter((x) => (x.stage || 0) >= 1).length}/${t.full + t.frame}`,
+      learned: t.full ? `${list.filter((x) => x.kind === 'full' && (x.stage || 0) >= 3).length}/${t.full}` : null,
+    };
+  });
+}
+
 function normTime(t) {
   if (t === null || t === undefined || t === '') return null;
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(t).trim());
@@ -601,6 +687,9 @@ async function buildContext(plan, env) {
     L.push(`今日の型：${period.name}・${DOW[dowOf(day)]}曜　予定あり ${slot.busy || '—'}／予定なし ${slot.free || '—'}${dp.choice ? `（今日は${dp.choice === 'busy' ? '予定あり' : '予定なし'}を選択）` : '（未選択）'}`);
   } else L.push('今日の型：期間が設定されていない');
   if (dp.hours || dp.todo) L.push(`今日の上書き：目安 ${dp.hours || '—'}　やること ${dp.todo || '—'}`);
+  const themes = await allThemes(env);
+  const tp = themeProgress(plan, themes);
+  if (tp.length) L.push(`専門記述の進み具合：${tp.map((p) => `${p.subject} 骨組み${p.framed}${p.learned ? `・覚えた${p.learned}` : ''}（登録${p.registered}）`).join('／')}`);
   const prefs = await getRec(env, 'prefs', 'dailyChecks');
   const todaySkip = (await getRec(env, 'daily', day))?.skip || [];
   const labelOf = (id) => (plan?.dailyChecks || []).find((c) => c.id === id)?.label || id;
