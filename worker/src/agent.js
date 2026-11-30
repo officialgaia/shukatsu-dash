@@ -78,8 +78,10 @@ function toolDefs(plan) {
   const senmonSubjects = (plan?.subjects?.senmon?.targets || []).map((x) => x.subject);
   if (!senmonSubjects.length) senmonSubjects.push('憲法', '行政法', '政治学', '行政学', '民法');
   const checkIds = (plan?.dailyChecks || [{ id: 'suuteki' }, { id: 'tac' }]).map((c) => c.id);
-  // strict にできるツールは20個まで（API の上限）。読むだけ・ID を1つ渡すだけのものは strict にしない
-  const LOOSE = new Set(['get_status', 'list_companies', 'get_study_history', 'list_themes', 'list_events', 'list_decisions', 'delete_theme', 'delete_event', 'delete_task']);
+  // API の上限：strict のツールは20個まで、strict のツール全体で null 可などの引数は16個まで。
+  // 読むだけ・消すだけのものと、null 可の引数が多い update_* は strict にしない（入力は runTool 側で確かめる）
+  const LOOSE = new Set(['get_status', 'list_companies', 'get_study_history', 'list_themes', 'list_events', 'list_decisions', 'delete_theme', 'delete_event', 'delete_task',
+    'update_task', 'update_decision', 'update_company', 'update_theme', 'update_event']);
   const t = (name, description, properties) => ({
     name, description, ...(LOOSE.has(name) ? {} : { strict: true }),
     input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
@@ -591,6 +593,7 @@ async function runTool(name, input, ctx) {
       const next = { ...cur };
       const changes = [];
       if (input.name) { next.name = String(input.name).trim(); changes.push(`名前→${next.name}`); }
+      if (input.stage && !STAGES.includes(input.stage)) throw new Error(`stage は ${STAGES.join('・')} のどれか`);
       if (input.stage) { next.stage = input.stage; changes.push(`段階→${input.stage}`); }
       if (input.memo !== null && input.memo !== undefined) { next.memo = String(input.memo); changes.push('メモを更新'); }
       if (!changes.length) return { ok: true, note: '変更なし' };
@@ -636,6 +639,8 @@ async function runTool(name, input, ctx) {
       if (!cur || cur.del) throw new Error('その ID のテーマはありません（list_themes で確認）');
       const next = { ...cur };
       if (input.title) next.title = String(input.title).trim().slice(0, 100);
+      if (input.kind && !['full', 'frame'].includes(input.kind)) throw new Error('kind は full か frame');
+      if (input.subject && !(plan?.subjects?.senmon?.targets || []).some((t) => t.subject === input.subject)) throw new Error('その科目はありません');
       if (input.kind) next.kind = input.kind;
       if (input.subject && input.subject !== cur.subject) {
         next.subject = input.subject;
@@ -865,3 +870,5 @@ function mockClaude(messages, lastRound) {
   if (uses.length && !lastRound) return { stop_reason: 'tool_use', content: [{ type: 'text', text: '' }, ...uses].filter((b) => b.type !== 'text' || b.text) };
   return { stop_reason: 'end_turn', content: [{ type: 'text', text: '（テスト用）こんにちは。記録や会社の追加を頼んでください。' }] };
 }
+// テスト用
+export const __toolDefs = toolDefs;
