@@ -407,7 +407,10 @@ bind.record = () => {
     S.setHours(recordDay, Math.min(24, c.h + Number(b.dataset.step)), c.tags);
   }));
   app.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => S.setHours(recordDay, Number(b.dataset.set), cur().tags)));
-  $('#tagBox')?.addEventListener('toggle', (e) => S.setSetting('tagsOpen', e.target.open));
+  // 開いた状態で描くと toggle が起きる。値が変わったときだけ保存しないと、描き直しが止まらなくなる
+  $('#tagBox')?.addEventListener('toggle', (e) => {
+    if (e.target.open !== S.getSetting('tagsOpen', false)) S.setSetting('tagsOpen', e.target.open);
+  });
   app.querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => {
     const c = cur();
     const t = b.dataset.tag;
