@@ -91,8 +91,16 @@ function render() {
   bind.policy = () => bindMethods(plan, app, $('#mtDlg'));
   bind.decisions = () => bindDecisions(app, $('#decDlg'));
   bind.ai = bindAi;
-  app.innerHTML = views[r]();
-  bind[r]?.(entering);
+  try {
+    app.innerHTML = views[r]();
+    bind[r]?.(entering);
+  } catch (e) {
+    // 画面が出せなかったときは、何もしないのではなく理由を出す（不具合の報告に使える）
+    console.error(e);
+    app.innerHTML = `<div class="card"><h2>この画面を表示できませんでした</h2>
+      <p class="muted small">画面：${esc(r)}<br>理由：${esc(e?.message || String(e))}</p>
+      <p class="muted small">この文を送ってもらえれば直せます。</p></div>`;
+  }
   window.scrollTo(0, keepScroll);
 }
 
