@@ -242,7 +242,33 @@ async function getChat(id, env) {
 }
 
 // ---------- 会話 ----------
-async function chat(body, env) {
+/**
+ * 返事を少しずつ送る版（Server-Sent Events）。
+ *   event: text  … 返事の文字（届いた分だけ）
+ *   event: act   … データを変えた操作（1件ずつ）
+ *   event: reset … ツールを使う前に書いた文字を消す（最後の返事だけを残す）
+ *   event: done  … 送り終わり。中身は少しずつ送らない版の返事と同じ
+ *   event: error … 失敗（{ error, status }）
+ */
+export function chatStream(body, env) {
+  const { readable, writable } = new TransformStream();
+  const w = writable.getWriter();
+  const enc = new TextEncoder();
+  const send = (event, data) => w.write(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => {});
+  const done = (async () => {
+    try {
+      await send('done', await chat(body, env, send));
+    } catch (e) {
+      if (!(e instanceof AgentError)) console.error(e);
+      await send('error', { error: e instanceof AgentError ? e.message : 'サーバーで問題が起きました', status: e.status || 500 });
+    } finally {
+      await w.close().catch(() => {});
+    }
+  })();
+  return { readable, done };
+}
+
+async function chat(body, env, emit = null) {
   const c = cfg(env);
   const text = String(body?.text || '').trim();
   if (!text) throw new AgentError(400, 'メッセージが空です');
@@ -269,12 +295,12 @@ async function chat(body, env) {
   messages.push({ role: 'user', content: text });
   display.push({ r: 'user', t: text });
 
-  const ctx = { env, plan, day, actions: [], review: null };
+  const ctx = { env, plan, day, actions: [], review: null, emit };
   const tools = toolDefs(plan);
   let finalText = '';
   try {
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-      const res = await callClaude(c, context, messages, tools, env, round === MAX_TOOL_ROUNDS);
+      const res = await callClaude(c, context, messages, tools, env, round === MAX_TOOL_ROUNDS, emit && ((t) => emit('text', { t })));
       messages.push({ role: 'assistant', content: res.content });
       if (res.stop_reason === 'pause_turn') continue;
       const uses = res.content.filter((b) => b.type === 'tool_use');
@@ -282,6 +308,7 @@ async function chat(body, env) {
         finalText = textOf(res.content);
         break;
       }
+      if (emit) await emit('reset', {});
       const results = [];
       for (const u of uses) {
         let out, isError = false;
@@ -324,8 +351,12 @@ async function chat(body, env) {
 }
 
 // ---------- Claude 呼び出し ----------
-async function callClaude(c, context, messages, tools, env, lastRound) {
-  if (c.mock) return mockClaude(messages, lastRound);
+async function callClaude(c, context, messages, tools, env, lastRound, onText = null) {
+  if (c.mock) {
+    const r = mockClaude(messages, lastRound);
+    if (onText) for (const b of r.content) if (b.type === 'text') for (const ch of b.text.match(/.{1,4}/gsu) || []) onText(ch);
+    return r;
+  }
   if (!env.ANTHROPIC_API_KEY) throw new AgentError(500, 'ANTHROPIC_API_KEY が設定されていません');
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 120_000 });
   const params = {
@@ -354,7 +385,14 @@ async function callClaude(c, context, messages, tools, env, lastRound) {
   let res;
   try {
     const t0 = Date.now();
-    res = await client.beta.messages.create(params);
+    if (onText) {
+      // 書いた分から送る。最後にまとめた返事（finalMessage）は少しずつ送らない版と同じ形
+      const stream = client.beta.messages.stream(params);
+      stream.on('text', (t) => onText(t));
+      res = await stream.finalMessage();
+    } else {
+      res = await client.beta.messages.create(params);
+    }
     const u = res.usage || {};
     // 速さとキャッシュの効き具合の確認用（wrangler tail で見られる。会話の中身は出さない）
     console.log('claude', JSON.stringify({ ms: Date.now() - t0, in: u.input_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens, out: u.output_tokens }));
@@ -480,7 +518,7 @@ function checkDate(date, today) {
 // ---------- ツールの実行 ----------
 async function runTool(name, input, ctx) {
   const { env, plan, day } = ctx;
-  const act = (label) => ctx.actions.push({ label });
+  const act = (label) => { ctx.actions.push({ label }); ctx.emit?.('act', { t: label }); };
 
   switch (name) {
     case 'get_status': {

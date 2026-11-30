@@ -85,6 +85,56 @@ export function call(path, opts = {}) {
   });
 }
 
+/**
+ * 返事を少しずつ受け取る呼び出し（Server-Sent Events）。onEvent(event, data) が届くたびに呼ばれ、
+ * 最後の done の中身を返す。error が来たら例外にする
+ */
+export async function stream(path, body, onEvent) {
+  if (!isConfigured()) throw new Error('同期の設定がまだです（設定でアクセストークンを入力してください）');
+  let res;
+  try {
+    res = await fetch(`${apiBase()}${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Worker につながりません。電波を確認してください。');
+  }
+  if (!res.ok || !(res.headers.get('Content-Type') || '').startsWith('text/event-stream')) {
+    let data = null;
+    try { data = await res.json(); } catch { /* 本文なし */ }
+    const err = new Error(data?.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '', result = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const ev = /^event: (.*)$/m.exec(chunk)?.[1];
+      const line = /^data: (.*)$/m.exec(chunk)?.[1];
+      if (!ev || line === undefined) continue;
+      const data = JSON.parse(line);
+      if (ev === 'error') {
+        const err = new Error(data.error || 'エラー');
+        err.status = data.status;
+        throw err;
+      }
+      if (ev === 'done') result = data;
+      else onEvent(ev, data);
+    }
+  }
+  if (!result) throw new Error('AI からの返事が途中で切れました。もう一度送ってください。');
+  return result;
+}
+
 /** トークン（と必要なら API の URL）を確かめて保存し、初回同期する */
 export async function connect(token, customBase) {
   const base = (customBase || defaultBase || '').replace(/\/$/, '');

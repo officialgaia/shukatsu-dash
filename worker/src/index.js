@@ -7,7 +7,7 @@
 // すべての /api/* はアクセストークン（Authorization: Bearer ...）が必要。
 
 import { handleNotify, NotifyError, runScheduled } from './notify.js';
-import { handleAgent, AgentError } from './agent.js';
+import { handleAgent, AgentError, chatStream } from './agent.js';
 
 // profile（方針）は端末からは書き換えない想定だが、同じ内容を送り返しても弾かれないよう受け付ける（新しい方が勝つ）
 const COLLS = new Set(['daily', 'hours', 'weekChecks', 'companies', 'events', 'prefs', 'profile', 'routine', 'periods', 'dayplans', 'themes', 'tasks', 'goals', 'decisions']);
@@ -33,7 +33,7 @@ export default {
     );
   },
 
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const origin = req.headers.get('Origin');
     const cors = corsHeaders(origin, env);
@@ -51,6 +51,11 @@ export default {
       if (route === 'POST /api/sync') return json(await sync(await readJson(req), env), 200, cors);
       if (url.pathname.startsWith('/api/ai/')) {
         const body = req.method === 'POST' ? await readJson(req) : null;
+        if (route === 'POST /api/ai/chat' && body?.stream) {
+          const { readable, done } = chatStream(body, env);
+          ctx?.waitUntil?.(done); // 画面を閉じても、会話の保存までは終わらせる
+          return new Response(readable, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', ...(cors || {}) } });
+        }
         const out = await handleAgent(route, url, body, env);
         if (out) return json(out, 200, cors);
       }

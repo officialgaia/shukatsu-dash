@@ -67,6 +67,16 @@ async function load() {
   }
 }
 
+/** 少しずつ届く返事だけを書き換える（画面全体は描き直さない） */
+function updateLive() {
+  const el = document.getElementById('aiLive');
+  if (!el) return;
+  el.textContent = st.live?.text || '…';
+  el.classList.toggle('typing', !st.live?.text);
+  const near = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
+  if (near) window.scrollTo(0, document.body.scrollHeight);
+}
+
 async function send(text) {
   text = String(text || '').trim();
   if (!text || st.busy) return;
@@ -78,7 +88,14 @@ async function send(text) {
   try {
     // 端末の未送信の記録を先に送っておく（AI が最新のデータを見られるように）
     await Sync.syncNow().catch(() => {});
-    const r = await Sync.call('/api/ai/chat', { method: 'POST', body: { id: st.chatId, text } });
+    // 返事は書いた分から少しずつ表示する
+    st.live = { acts: [], text: '' };
+    const r = await Sync.stream('/api/ai/chat', { id: st.chatId, text, stream: true }, (ev, d) => {
+      if (ev === 'text') { st.live.text += d.t; updateLive(); }
+      if (ev === 'reset') { st.live.text = ''; updateLive(); }
+      if (ev === 'act') { st.live.acts.push(d.t); rerender(); }
+    });
+    st.live = null;
     st.chatId = r.id;
     S.setSetting('aiChat', { id: r.id, day: today() });
     for (const a of r.actions || []) st.display.push({ r: 'act', t: a });
@@ -89,6 +106,8 @@ async function send(text) {
     // AI が書き換えたデータを取り込む
     if (r.changed) Sync.syncNow().catch(() => {});
   } catch (e) {
+    // 途中で反映された操作があれば、エラー文に書かれている
+    st.live = null;
     st.display.pop();
     st.draft = text;
     st.error = e.message || String(e);
@@ -180,7 +199,7 @@ export function aiView() {
     : `<div class="chat" id="chat">${st.display.map((m) => m.r === 'act'
         ? `<div class="act">✓ ${esc(m.t)}</div>`
         : `<div class="bubble ${m.r === 'user' ? 'me' : 'ai'}">${esc(m.t)}</div>`).join('')}
-        ${st.busy ? '<div class="bubble ai typing">…</div>' : ''}</div>`;
+        ${st.busy ? `${(st.live?.acts || []).map((t) => `<div class="act">✓ ${esc(t)}</div>`).join('')}<div class="bubble ai ${st.live?.text ? '' : 'typing'}" id="aiLive">${st.live?.text ? esc(st.live.text) : '…'}</div>` : ''}</div>`;
 
   return `${head}
     ${st.loading ? '<p class="muted">読み込み中…</p>' : body}
