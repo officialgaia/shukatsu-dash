@@ -2,7 +2,7 @@
 // ・オフライン表示：同じオリジンの GET は「ネット優先、つながらなければキャッシュ」。
 //   plan.json を直したときもすぐ反映され、圏外でも前回の画面が出る。
 // ・プッシュ通知：Worker から届いた通知を表示し、タップで該当の画面を開く。
-const CACHE = 'shukatsu-v16';
+const CACHE = 'shukatsu-v17';
 const SHELL = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const SHELL = [
   './js/dayplan.js',
   './js/themes.js',
   './js/weekly.js',
+  './js/methods.js',
   './js/notify.js',
   './data/config.json',
   './data/plan.json',

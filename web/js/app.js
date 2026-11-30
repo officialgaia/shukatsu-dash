@@ -2,6 +2,7 @@ import * as S from './store.js';
 import * as Sync from './sync.js';
 import { aiView, bindAi, enterAi, setAiRerender } from './ai.js';
 import { dayPlanBlock, bindDayPlan, periodsView, bindPeriods } from './dayplan.js';
+import { methodChips, bindMethods } from './methods.js';
 import { themesView, bindThemes, themesSummary, bindThemesSummary } from './themes.js';
 import {
   weekBody, weekProgress, monthGoals, bindWeekly, nextDecisionCard, decisionsView, bindDecisions,
@@ -85,8 +86,9 @@ function render() {
   }
   if (entering && r === 'settings') resetNotify();
   const views = { home, record, weeks, companies, policy, settings, ai: aiView, periods: () => periodsView(plan), themes: () => themesView(plan), decisions: decisionsView };
-  bind.themes = () => bindThemes(plan, render);
+  bind.themes = () => { bindThemes(plan, render); bindMethods(plan, app, $('#thDlg')); };
   bind.periods = bindPeriods;
+  bind.policy = () => bindMethods(plan, app, $('#mtDlg'));
   bind.decisions = () => bindDecisions(app, $('#decDlg'));
   bind.ai = bindAi;
   app.innerHTML = views[r]();
@@ -542,7 +544,8 @@ function policy() {
       <dl class="tiers">${plan.studyTargets.periods.map((t) => `<dt>${esc(t.label)}</dt><dd>週${t.min}〜${t.max}時間</dd>`).join('')}
       <dt>最低ライン</dt><dd>週${plan.studyTargets.floor.hours}時間<small>${esc(plan.studyTargets.floor.label)}</small></dd></dl>
     </section>
-    <section class="card"><h2>科目</h2>${tiers(plan.subjects.senmon)}${tiers(plan.subjects.kyoyo)}</section>
+    <section class="card"><h2>科目</h2>${tiers(plan.subjects.senmon)}${methodChips(plan, 'senmon')}${tiers(plan.subjects.kyoyo)}${methodChips(plan, 'kyoyo')}</section>
+    <dialog id="mtDlg"></dialog>
     <section class="card"><h2>判断ポイント</h2><dl class="tiers">${plan.decisionPoints.map((d) => `<dt>${md(d.from)}〜${md(d.to)}</dt><dd>${esc(d.text)}</dd>`).join('')}</dl></section>
     <section class="card"><h2>日曜ルーティン</h2><ol class="dots">${plan.sundayRoutine.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><p class="note">${esc(plan.sundayRule)}</p></section>
     <p class="center"><a class="link" href="#/settings">設定・バックアップ ›</a></p>`;

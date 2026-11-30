@@ -416,3 +416,10 @@ dialog input[type=date], dialog input[type=time] { min-width: 0; max-width: 100%
 .plain-list li { padding: 6px 0; font-size: 14px; border-top: 1px dashed var(--rule); }
 .plain-list li:first-child { border-top: 0; }
 .page-h-row > .h-link { margin-left: 0; color: var(--shu); }
+
+/* ---- 科目ごとの勉強法 ---- */
+.mt-h { margin-top: 12px; }
+.method-dlg h3 { font-size: 14px; margin: 14px 0 4px; }
+.method-dlg p { margin: 6px 0; line-height: 1.7; }
+.method-dlg .mt-key { color: var(--shu); font-weight: 700; }
+.th-block h2 .h-link { color: var(--shu); font-size: 13px; }

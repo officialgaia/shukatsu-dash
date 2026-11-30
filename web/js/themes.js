@@ -59,7 +59,7 @@ function subjectBlock(plan, subject) {
   const list = S.listThemes(subject);
   const p = progress(plan).find((x) => x.subject === subject);
   return `<section class="sec th-block">
-    <h2>${esc(subject)}<span class="h-sub">${p ? progressText(p) : ''}</span></h2>
+    <h2>${esc(subject)}<span class="h-sub">${p ? progressText(p) : ''}</span>${plan.subjects?.senmon?.method?.科目?.[subject] ? `<button class="h-link" data-method="${esc(subject)}">勉強法</button>` : ''}</h2>
     ${list.length ? `<div class="th-cols"><span></span><span class="th-col-labels">${STEP_LABELS.map((l) => `<span>${l}</span>`).join('')}</span></div>
       <ul class="th-list">${list.map((t, i) => `<li class="th-row">
         <button class="th-title" data-thedit="${esc(t.id)}"><span>${esc(t.title)}</span><small>${KIND[t.kind] || ''}</small></button>
