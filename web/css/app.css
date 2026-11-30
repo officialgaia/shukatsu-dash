@@ -423,3 +423,9 @@ dialog input[type=date], dialog input[type=time] { min-width: 0; max-width: 100%
 .method-dlg p { margin: 6px 0; line-height: 1.7; }
 .method-dlg .mt-key { color: var(--shu); font-weight: 700; }
 .th-block h2 .h-link { color: var(--shu); font-size: 13px; }
+
+/* ---- スマホで勝手に拡大しないように ---- */
+/* 2回タップでの拡大を止める（2本指で広げる拡大はそのまま使える） */
+html { touch-action: manipulation; }
+/* iPhone は16px未満の入力欄に触れると拡大するので、入力欄は16px以上にする */
+input, select, textarea { font-size: max(16px, 1em); }
