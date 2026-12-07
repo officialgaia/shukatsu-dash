@@ -72,7 +72,7 @@ test('日曜の通知：日曜ルーティンを案内し、来週の判断ポ�
   assert.equal(m.title, '日曜ルーティン');
   assert.equal(m.url, './#/home');
   assert.match(m.body, /^日曜ルーティンの時間です/);
-  assert.match(m.body, /\n4\. 専門記述テーマのチェックを更新し、書けなかったテーマを翌週に回す/);
+  assert.match(m.body, /\n3\. 専門記述テーマのチェックを更新し、書けなかったテーマを翌週に回す/);
 });
 
 test('日本時間の計算（UTC 22:00 = 日本の翌朝 7:00）', () => {

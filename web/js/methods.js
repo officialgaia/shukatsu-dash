@@ -2,9 +2,15 @@
 import { esc } from './util.js';
 
 function senmonHtml(m, name) {
+  const ol = (arr) => `<ol class="plain-ol">${(arr || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+  const sec = (title, body) => (body ? `<h3>${esc(title)}</h3>${body}` : '');
   return `${m.科目?.[name] ? `<p class="mt-key">${esc(m.科目[name])}</p>` : ''}
-    <h3>専門記述（共通の流れ）</h3><ol class="plain-ol">${(m.共通の流れ || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
-    ${m.テーマ選び ? `<h3>テーマ選び</h3><p>${esc(m.テーマ選び)}</p>` : ''}`;
+    ${['講義期', '答案期'].map((k) => (m[k] ? sec(m[k].title, ol(m[k].steps)) : '')).join('')}
+    ${m.共通の流れ ? sec('専門記述（共通の流れ）', ol(m.共通の流れ)) : ''}
+    ${m.知らない判例やテーマが出たときの書き方 ? sec('知らない判例やテーマが出たときの書き方', `<p>${esc(m.知らない判例やテーマが出たときの書き方)}</p>`) : ''}
+    ${m.最近の重要判例 ? sec('最近の重要判例', `<p>${esc(m.最近の重要判例)}</p>`) : ''}
+    ${m['3月中旬〜本番'] ? sec('3月中旬〜本番', ol(m['3月中旬〜本番'])) : ''}
+    ${m.テーマ選び ? sec('テーマ選び', `<p>${esc(m.テーマ選び)}</p>`) : ''}`;
 }
 
 /** name の勉強法（専門記述の科目か、教養・論文の項目） */

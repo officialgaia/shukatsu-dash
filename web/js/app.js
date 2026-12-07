@@ -545,20 +545,20 @@ function policy() {
       : `<p class="muted small">${Sync.isConfigured() ? '同期データに方針がまだありません。' : '方針は同期データにあります。設定でトークンを入力すると表示されます。'}</p>`}
     </section>
     <section class="card"><h2>毎日の土台</h2><p>${esc(plan.dailyBase)}</p></section>
-    <section class="card"><h2>1日の型</h2>
-      ${plan.dayTemplates.map((d) => `<h3>${esc(d.label)}${d.hours ? `<span class="muted small">（${esc(d.hours)}）</span>` : ''}</h3>
-        ${d.slots.length ? `<dl class="tiers">${d.slots.map((s) => `<dt>${esc(s.time)}</dt><dd>${esc(s.text)}</dd>`).join('')}</dl>` : ''}
-        ${d.note ? `<p class="muted small">${esc(d.note)}</p>` : ''}
-        ${d.todo ? `<p class="todo">${esc(d.todo)}</p>` : ''}`).join('')}
+    <section class="card"><h2>日のタイプ別にやること</h2>
+      <dl class="tiers">${(plan.dayPlan?.hourContents || []).map((h) => `<dt>${esc(h.label)}</dt><dd>${esc(h.text)}</dd>`).join('')}</dl>
+      ${plan.dayPlan?.commute ? `<p class="note">${esc(plan.dayPlan.commute)}</p>` : ''}
+      <p class="muted small"><a class="link" href="#/periods">曜日ごとの勉強時間（期間と1日の型）›</a></p>
     </section>
     <section class="card"><h2>勉強時間の目標</h2>
-      <dl class="tiers">${plan.studyTargets.periods.map((t) => `<dt>${esc(t.label)}</dt><dd>週${t.min}〜${t.max}時間</dd>`).join('')}
+      <dl class="tiers">${plan.studyTargets.periods.map((t) => `<dt>${esc(t.label)}</dt><dd>週${t.min}〜${t.max}時間${t.note ? `<small>${esc(t.note)}</small>` : ''}</dd>`).join('')}
       <dt>最低ライン</dt><dd>週${plan.studyTargets.floor.hours}時間<small>${esc(plan.studyTargets.floor.label)}</small></dd></dl>
     </section>
     <section class="card"><h2>科目</h2>${tiers(plan.subjects.senmon)}${methodChips(plan, 'senmon')}${tiers(plan.subjects.kyoyo)}${methodChips(plan, 'kyoyo')}</section>
     <dialog id="mtDlg"></dialog>
     <section class="card"><h2>判断ポイント</h2><dl class="tiers">${plan.decisionPoints.map((d) => `<dt>${md(d.from)}〜${md(d.to)}</dt><dd>${esc(d.text)}</dd>`).join('')}</dl></section>
-    <section class="card"><h2>日曜ルーティン</h2><ol class="dots">${plan.sundayRoutine.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><p class="note">${esc(plan.sundayRule)}</p></section>
+    ${plan.materials ? `<section class="card"><h2>教材</h2>${Object.entries(plan.materials).map(([k, v]) => `<h3>${esc(k)}</h3>${ul(v)}`).join('')}</section>` : ''}
+    <section class="card"><h2>日曜ルーティン${plan.sundayRoutineMinutes ? `<span class="h-sub">（${plan.sundayRoutineMinutes}分）</span>` : ''}</h2><ol class="dots">${plan.sundayRoutine.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><p class="note">${esc(plan.sundayRule)}</p></section>
     <p class="center"><a class="link" href="#/settings">設定・バックアップ ›</a></p>`;
 }
 
